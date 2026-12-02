@@ -38,6 +38,12 @@ config:
 2. 问一个和已有记忆有关的问题，会话里出现一条 `<relevant-memories>` 的 user 消息；
 3. 同一会话紧接的下一轮没有重复注入同一条记忆。
 
+如果第 2 步没有出现：
+
+- 用 `plugin_manager list_bundles` 确认本 bundle 是 `enabled:true`、`installed:true`；
+- 用 `plugin_manager list_plugins` 确认 `agent-memory-recall` 是 `fiberPhase:"active"`；没有这一行就完全退出 DSH 再打开，普通页面刷新不会挂载新的 Host 插件；
+- 手动跑一次 `mem recall "最近在做什么" --json --limit 3`，确认 CLI 本身有结果；CLI 失败时插件会静默放行，不会报错打断对话。
+
 ## 配置
 
 | 键 | 默认 | 说明 |
