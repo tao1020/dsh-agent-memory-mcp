@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Agent memory recall",
+    "description": "Injects up to three relevant long-term memories before each user step, with a 1.5 s timeout and per-agent dedupe.",
+    "detail": "docs/DETAIL.md"
+  }
+}

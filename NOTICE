@@ -1,0 +1,36 @@
+This project is an independent DSH wrapper around the agent-memory kernel.
+
+Upstream projects and licenses
+==============================
+
+1. agent-memory
+   Repository: https://github.com/tigerless-labs/agent-memory
+   License: MIT
+   Audited commit: 2648ba02d3c0364f9787f0e8fb49f69f47d2e3f7
+   Use: the `mem` CLI, `mem-mcp` MCP server, store format, and Python kernel.
+   This repository does not vendor or modify the Python kernel.
+
+2. dsh-prime-memory
+   Repository: https://github.com/drscrewdriver/dsh-prime-memory
+   License: MIT
+   Copyright (c) 2026 drscrewdriver
+   Audited version: 0.29.9
+   Audited commit: 86f759059adecfe1ab966237e6f51c95e813e427
+   Use: design reference only for per-step recall injection, dedupe, and
+   character budgets. No source code, prompts, comments, or tool descriptions
+   were copied.
+
+3. dsh-layered-memory
+   Repository: https://github.com/JunNanLYS/dsh-layered-memory
+   License: MIT
+   Use: design lineage reference only. No source code was copied.
+
+4. TencentDB-Agent-Memory
+   Repository: https://github.com/TencentCloud/TencentDB-Agent-Memory
+   License: not verified
+   Use: concept reference only. No source code or prompts were copied.
+
+This project contains an independent reimplementation of design ideas.
+No source code from the projects above is copied.
+
+The MIT license for this repository is in LICENSE.

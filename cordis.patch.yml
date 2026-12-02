@@ -1,0 +1,26 @@
+- insert:
+    - id: agent-memory-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: memory
+        transport: stdio
+        command: /Users/tao/code/upstream/agent-memory/.venv/bin/mem-mcp
+        env:
+          AGENT_MEMORY_STORE: /Users/tao/agent-memory-store
+        failOnStartupError: true
+    - id: agent-memory-recall
+      name: '@local/agent-memory-mcp'
+      config:
+        enabled: true
+        command: /Users/tao/code/upstream/agent-memory/.venv/bin/mem
+        store: /Users/tao/agent-memory-store
+        timeoutMs: 1500
+        limit: 5
+        maxItems: 3
+        maxChars: 1200
+        maxQueryChars: 2000
+        minScore: 1
+        dedupeTtlMs: 900000
+        skipSubagents: true
+        tailMessages: 8
+        sourceKind: plugin:agent-memory

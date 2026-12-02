@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "记忆自动召回",
+    "description": "每轮用户输入前召回最多 3 条相关长期记忆，1.5 秒超时，按 agent 去重。",
+    "detail": "docs/DETAIL.md"
+  }
+}
