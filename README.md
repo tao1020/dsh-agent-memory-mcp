@@ -17,12 +17,14 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 | 去重 | 同一 agent 内按记忆名抑制 15 分钟；子智能体默认跳过 |
 | 可视化入口 | 左侧栏“记忆”直接打开完整面板；同一面板也挂在“设置 → 记忆” |
 | 设置面板 | 开关、预算、超时、store/命令路径、文档地址 |
-| 状态面板 | 索引大小、pending、write-jobs、MEMORY.md、连接状态 |
-| 手动操作 | 测试召回、测试连接、整理 3 个蒸馏任务 |
+| 状态面板 | 索引大小、待确认建议、活跃写入任务、MEMORY.md、连接状态 |
+| 手动操作 | 测试召回、测试连接、整理会话（只处理蒸馏任务） |
 | 独立模型 API | 插件自己直连 OpenAI 兼容端点，不经过 DSH provider；必须在设置里填至少一个 Key |
 | 多 Key 轮换 | 按列表顺序轮换；401/403/429/5xx 自动切下一个 Key；全部失败才报错 |
 | 模型桥 | Host 在本机同端口提供 OpenAI 兼容 `/agent-memory/v1/chat/completions`；reasoner 优先走桥，桥失败直接报错；只有桥文件缺失才回退免费 OpenCode |
 | API Key 安全 | 多个 Key 只存本机 `~/.dsh/agent-memory/secrets.json`（0600），页面只显示脱敏值 |
+
+状态面板里的“待确认建议”来自 `.state/pending`，是需要逐条确认的记忆提案，不是等待蒸馏的会话；“写入队列”只统计活跃的 write-job，`succeeded`/`cancelled` 是保留的历史记录，不会自动消失。
 
 ## 组成
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -70,6 +70,30 @@ test('key add rejects duplicates and short values', async () => {
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('status separates proposals from active and historical write jobs', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-status-'))
+  const store = path.join(home, 'store')
+  await mkdir(path.join(store, '.state/pending'), { recursive: true })
+  await mkdir(path.join(store, '.state/write-jobs'), { recursive: true })
+  await writeFile(path.join(store, '.state/pending/p1.json'), JSON.stringify({ op: 'new', type: 'fact' }))
+  await writeFile(path.join(store, '.state/pending/p2.json'), JSON.stringify({ op: 'supersede', type: 'fact' }))
+  for (const [name, state] of [['a', 'running'], ['b', 'succeeded'], ['c', 'dead'], ['d', 'cancelled']]) {
+    await writeFile(path.join(store, `.state/write-jobs/${name}.json`), JSON.stringify({ state }))
+  }
+  try {
+    const status = await buildStatus({ enabled: true, command: '/bin/true', store })
+    assert.equal(status.pending.files, 2)
+    assert.equal(status.pending.proposals, 2)
+    assert.equal(status.jobs.files, 4)
+    assert.equal(status.jobs.active, 1)
+    assert.equal(status.jobs.succeeded, 1)
+    assert.equal(status.jobs.failed, 1)
+    assert.equal(status.jobs.cancelled, 1)
+  } finally {
     await rm(home, { recursive: true, force: true })
   }
 })

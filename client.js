@@ -136,30 +136,32 @@ window.__ModuleLoader__.load({
     function Overview({ data, form, busy, onRefresh, onDistill, onTestRecall, recallQuery, setRecallQuery, recallResult, notice }) {
       const status = data?.status
       const pending = status?.pending?.files ?? 0
-      const jobs = status?.jobs?.files ?? 0
-      const total = Math.max(1, pending + jobs)
+      const active = status?.jobs?.active ?? 0
+      const succeeded = status?.jobs?.succeeded ?? 0
+      const failed = status?.jobs?.failed ?? 0
+      const total = Math.max(1, active + failed)
       return h('div', null,
         notice ? h('div', { className: `am-notice ${notice.error ? 'am-error' : ''}` }, notice.text) : null,
         h('div', { className: 'am-grid' },
           h(Stat, { label: '索引大小', value: bytes(status?.index?.bytes), note: status?.index?.exists ? 'index.db 已连接' : '未找到 index.db' }),
-          h(Stat, { label: '待处理会话', value: pending, note: '等待蒸馏的 pause 事件' }),
-          h(Stat, { label: '写入队列', value: jobs, note: '后台抽取/写入任务' }),
+          h(Stat, { label: '待确认建议', value: pending, note: '等待确认的记忆建议，不是会话积压' }),
+          h(Stat, { label: '写入队列', value: active, note: active > 0 ? `活跃任务；已完成 ${succeeded}，失败 ${failed}` : `已追平；已完成 ${succeeded}，失败 ${failed}` }),
           h(Stat, { label: 'MEMORY.md', value: bytes(status?.memory?.bytes), note: status?.memory?.exists ? '注入摘要文件' : '尚未生成' })),
         h('div', { className: 'am-split' },
           h('div', { className: 'am-card' },
             h(Section, {
-              title: '队列健康度', desc: 'pending 和 write-jobs 越少越接近追平',
+              title: '队列健康度', desc: '只有活跃写入任务需要处理；已完成/取消的是历史记录',
               right: h('div', { className: 'am-actions' },
                 h('button', { className: 'am-btn ghost', disabled: busy === 'refresh', onClick: onRefresh }, busy === 'refresh' ? '刷新中…' : '刷新'),
-                h('button', { className: 'am-btn primary', disabled: busy === 'distill' || !status?.commandExists, onClick: onDistill }, busy === 'distill' ? '整理中…' : '整理 3 个')),
+                h('button', { className: 'am-btn primary', disabled: busy === 'distill' || !status?.commandExists, onClick: onDistill }, busy === 'distill' ? '整理中…' : '整理会话')),
             }),
             h('div', { className: 'am-bar' },
-              h('span', { className: 'p', style: { width: `${(pending / total) * 100}%` } }),
-              h('span', { className: 'j', style: { width: `${(jobs / total) * 100}%` } })),
+              h('span', { className: 'p', style: { width: `${(failed / total) * 100}%` } }),
+              h('span', { className: 'j', style: { width: `${(active / total) * 100}%` } })),
             h('div', { className: 'am-legend' },
-              h('span', null, `● 待处理 ${pending}`),
-              h('span', null, `● 写队列 ${jobs}`)),
-            h('div', { className: 'am-note' }, '整理会调用本地 reasoner（127.0.0.1:8777）；失败不会删除已归档的会话。')),
+              h('span', null, `● 活跃 ${active}`),
+              h('span', null, `● 失败 ${failed}`)),
+            h('div', { className: 'am-note' }, '“整理会话”只处理蒸馏任务；待确认建议要逐条确认，不会被自动处理。')),
           h('div', { className: 'am-card' },
             h(Section, { title: '测试召回', desc: '直接调用 mem recall，验证索引与预算' }),
             h('div', { className: 'am-actions' },
@@ -460,7 +462,11 @@ window.__ModuleLoader__.load({
         setBusy('distill')
         try {
           const value = await call('distill', { max: 3 })
-          flash(`整理完成（${value.elapsedMs}ms）`)
+          if ((value.count ?? 0) === 0) {
+            flash('没有可整理的会话；待处理的是记忆建议，不是蒸馏队列')
+          } else {
+            flash(`已整理 ${value.count} 个会话（${value.elapsedMs}ms）`)
+          }
           setRecallResult(value.preview || '')
           await load(true)
         } catch (error) {
