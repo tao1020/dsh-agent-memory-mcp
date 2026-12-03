@@ -36,6 +36,7 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - Client 只用主题变量 `--dsw-alias-*`；自绘 SVG/div；不要 import Harness client 包。
 - 设置页只通过 `/agent-memory/rpc/*` 读写；RPC 必须保留 Host/Origin 同源校验；secret 只能进 `secrets.json`（0600），不能进 settings、日志或响应。
 - 模型统一走 `ctx.llm.stream`，默认路由用 `agentDefaultModel.currentSelection()`；不要读 `dsh-opencode-go` 的 key，也不要硬编码 provider 凭据。
+- `dsh-opencode-go` 是可选 provider，不是插件依赖；新机器没有它时，设置里换其他 provider/model 或清空让 DSH 默认路由生效，记忆/召回不受影响。
 - 模型桥必须保持 loopback-only、`auth:'anonymous'` + 随机 token、1MB body 上限；`bridge.json` 0600，不能把 token 写日志或返回页面。
 - 桥只支持非流式 `chat/completions`；如需 streaming，先补 SSE 和取消/断连测试，不要直接把 `stream:true` 当成功。
 - 不复制 prime 的源码、prompt、注释、工具描述；只按行为规格独立实现。

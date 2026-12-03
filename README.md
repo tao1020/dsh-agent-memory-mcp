@@ -92,6 +92,17 @@ Host 插件改动需要**完全重启 DSH**（不是刷新页面）。重启后�
 - `mem` 的 `executor.model = "opencode-go/deepseek-v4.1-flash"` 会被桥映射为 `dsh-opencode-go/deepseek-v4.1-flash`；OpenCode Go 的 key 校验、账号轮换、额度和冷却都由 provider 插件处理。
 - **边界**：Python worker 仍向 `127.0.0.1:8777` 的 reasoner 发请求；reasoner 先读 `bridge.json` 走桥，桥失败才回退免费 OpenCode CLI。桥不支持 `stream:true`；`mem` 的 text 模式不使用 streaming。
 
+### 可选依赖
+
+| 依赖 | 是否必需 | 没有它时 |
+| --- | --- | --- |
+| `dsh-opencode-go` | 否 | 用 DSH 当前默认模型，或在设置里填其他 provider/model；记忆/召回仍可用 |
+| `opencode` CLI | 否 | reasoner 不启用免费兜底；桥和默认模型仍可用 |
+| Python `mem` / `mem-mcp` | 是 | 没有本地记忆内核，插件只能显示空面板 |
+| 本地 store | 是 | 首次启动可创建空 store，但需要 `mem` 初始化 |
+
+本插件不把 `dsh-opencode-go` 写进依赖，也不读它的 key。模型桥只调用 DSH 的 `ctx.llm`，provider 是否存在由 DSH 配置决定；OpenCode Go 只是其中一个可选路由。
+
 ## 行为边界
 
 - 只在 `agent/pre-step` 的 `kind:'enter'` 且本步有新的 user 消息时工作；纯工具步不查。
