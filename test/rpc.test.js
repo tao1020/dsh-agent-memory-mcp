@@ -128,3 +128,41 @@ test('RPC test-model calls ctx.llm.stream and joins text deltas', async () => {
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('RPC test-model surfaces a failed finish instead of empty success', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-model-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    let handler
+    const ctx = {
+      get(name) {
+        if (name === 'webServer') {
+          return { host: '127.0.0.1', register(options) { handler = options.handler; return () => {} } }
+        }
+        return undefined
+      },
+      llm: {
+        async *stream() {
+          yield { type: 'finish', reason: { kind: 'error', failure: { message: 'quota exhausted' } } }
+        },
+      },
+      logger: { warn: () => {}, info: () => {} },
+    }
+    const settings = normalizeSettings({
+      command: '/bin/true',
+      store: path.join(home, 'store'),
+      modelProvider: 'dsh-opencode-go',
+      modelModel: 'deepseek-v4.1-flash',
+    })
+    registerRpc(ctx, { settings, opencodeKeySet: false })
+    const res = fakeResponse()
+    await handler(fakeRequest({}, { url: '/agent-memory/rpc/test-model' }), res)
+    assert.equal(res.state.status, 500)
+    assert.match(JSON.parse(res.state.body).error.message, /quota exhausted/)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+  }
+})
