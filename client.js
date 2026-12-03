@@ -6,7 +6,11 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const CSS = `
-      .am-root{--am-accent:var(--dsw-alias-brand-primary,#6f5bd3);--am-bg:var(--dsw-alias-bg-base,#fff);--am-card:var(--dsw-alias-bg-elevated,#f7f7fa);--am-line:var(--dsw-alias-border,#e4e4ec);--am-text:var(--dsw-alias-text-primary,#1f2329);--am-muted:var(--dsw-alias-text-secondary,#6b7280);max-width:1060px;margin:0 auto;padding:22px 24px 44px;color:var(--am-text);font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+      .am-root{--am-accent:var(--dsw-alias-brand-primary,#6f5bd3);--am-bg:var(--dsw-alias-bg-base,#fff);--am-card:var(--dsw-alias-bg-elevated,#f7f7fa);--am-line:var(--dsw-alias-border,#e4e4ec);--am-text:var(--dsw-alias-text-primary,#1f2329);--am-muted:var(--dsw-alias-text-secondary,#6b7280);box-sizing:border-box;max-width:1060px;max-height:calc(100vh - 96px);margin:0 auto;padding:22px 24px 44px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--am-muted) 42%,transparent) transparent;color:var(--am-text);font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+      .am-root::-webkit-scrollbar{width:10px}
+      .am-root::-webkit-scrollbar-track{background:transparent}
+      .am-root::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--am-muted) 38%,transparent);border:2px solid transparent;border-radius:999px;background-clip:padding-box}
+      .am-root::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--am-muted) 58%,transparent);background-clip:padding-box}
       .am-side-icon{width:17px;height:17px;flex:none;color:var(--dsw-alias-brand-primary,#6f5bd3)}
       .am-hero{position:relative;overflow:hidden;border:1px solid var(--am-line);border-radius:18px;padding:20px 22px;background:linear-gradient(135deg,color-mix(in srgb,var(--am-accent) 13%,transparent),transparent 62%),var(--am-card)}
       .am-hero:after{content:"";position:absolute;right:-46px;top:-56px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--am-accent) 26%,transparent),transparent 68%);pointer-events:none}
@@ -65,7 +69,7 @@ window.__ModuleLoader__.load({
       .am-link:hover{text-decoration:underline}
       .am-split{display:grid;grid-template-columns:1.15fr .85fr;gap:12px}
       .am-empty{color:var(--am-muted);font-size:12px;padding:8px 0}
-      @media(max-width:820px){.am-root{padding:16px 14px 34px}.am-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.am-split{grid-template-columns:1fr}.am-title{font-size:19px}}
+      @media(max-width:820px){.am-root{max-height:calc(100vh - 64px);padding:16px 14px 34px}.am-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.am-split{grid-template-columns:1fr}.am-title{font-size:19px}}
       @media(max-width:480px){.am-grid{grid-template-columns:1fr}.am-row{align-items:flex-start;flex-direction:column;gap:7px}}
     `
 
@@ -179,9 +183,9 @@ window.__ModuleLoader__.load({
             h(Badge, { on: status?.commandExists }, status?.commandExists ? '可用' : '未找到')),
           h('div', { className: 'am-row' },
             h('div', { className: 'am-row-main' },
-              h('div', { className: 'am-row-title' }, '当前模型路由'),
-              h('div', { className: 'am-row-desc' }, status?.model?.provider ? `${status.model.provider} / ${status.model.model}` : '未配置（可留空使用 DSH 默认）')),
-            h(Badge, { on: Boolean(status?.model?.provider) }, status?.model?.source === 'settings' ? '设置覆盖' : 'DSH 默认'))))
+              h('div', { className: 'am-row-title' }, '独立模型 API'),
+              h('div', { className: 'am-row-desc' }, status?.model?.model ? `${status.model.model} · ${status.model.keyCount ?? 0} 个 Key` : '未配置')),
+            h(Badge, { on: Boolean(status?.model?.hasKeys) }, status?.model?.hasKeys ? 'Key 已就绪' : '需要 Key'))))
     }
 
     function RecallTab({ form, update, onSave, busy, notice }) {
@@ -212,33 +216,50 @@ window.__ModuleLoader__.load({
             h('button', { className: 'am-btn primary', disabled: busy === 'save', onClick: () => onSave() }, busy === 'save' ? '保存中…' : '保存召回参数'))))
     }
 
-    function ModelTab({ data, form, update, onSave, onTestModel, busy, testResult, notice }) {
+    function ModelTab({ data, form, update, onSave, onTestModel, onAddKey, onRemoveKey, keyValue, setKeyValue, keyLabel, setKeyLabel, busy, testResult, notice }) {
       const model = data?.status?.model
+      const keys = Array.isArray(form.keys) ? form.keys : []
       return h('div', null,
         notice ? h('div', { className: `am-notice ${notice.error ? 'am-error' : ''}` }, notice.text) : null,
         h('div', { className: 'am-card' },
-          h(Section, { title: '模型路由', desc: '插件通过 DSH 的 ctx.llm 调用模型；留空时使用 DSH 当前默认模型。' }),
+          h(Section, { title: '独立模型 API', desc: '插件直接请求你填写的 OpenAI 兼容端点，不经过 DSH provider，也不需要 dsh-opencode-go。' }),
           h('div', { className: 'am-grid two' },
-            h(Field, { label: 'provider', hint: '例如 dsh-opencode-go' },
-              h('input', { className: 'am-input', value: form.modelProvider, placeholder: model?.defaultProvider || '留空 = DSH 默认', onChange: (e) => update({ modelProvider: e.target.value }) })),
-            h(Field, { label: 'model', hint: '例如 deepseek-v4.1-flash' },
-              h('input', { className: 'am-input', value: form.modelModel, placeholder: model?.defaultModel || '留空 = DSH 默认', onChange: (e) => update({ modelModel: e.target.value }) }))),
+            h(Field, { label: 'Base URL', hint: '默认 OpenCode Go 的 chat-completions 地址' },
+              h('input', { className: 'am-input', value: form.modelBaseUrl || '', placeholder: model?.baseUrl || 'https://opencode.ai/inference/go/openai/v1', onChange: (e) => update({ modelBaseUrl: e.target.value }) })),
+            h(Field, { label: '模型', hint: '例如 deepseek-v4.1-flash' },
+              h('input', { className: 'am-input', value: form.modelModel || '', placeholder: model?.model || 'deepseek-v4.1-flash', onChange: (e) => update({ modelModel: e.target.value }) }))),
           h('div', { className: 'am-actions' },
-            h('button', { className: 'am-btn', disabled: busy === 'save', onClick: () => onSave({ modelProvider: '', modelModel: '' }) }, '使用 DSH 默认'),
-            h('button', { className: 'am-btn primary', disabled: busy === 'save', onClick: () => onSave() }, busy === 'save' ? '保存中…' : '保存路由'),
-            h('button', { className: 'am-btn', disabled: busy === 'model', onClick: onTestModel }, busy === 'model' ? '测试中…' : '测试模型')),
-          h('div', { className: 'am-note' }, '默认路由：', h('span', { className: 'am-code' }, model?.defaultProvider || 'unknown'), ' / ', h('span', { className: 'am-code' }, model?.defaultModel || 'unknown')),
+            h('button', { className: 'am-btn primary', disabled: busy === 'save', onClick: () => onSave() }, busy === 'save' ? '保存中…' : '保存模型设置'),
+            h('button', { className: 'am-btn', disabled: busy === 'model' || keys.length === 0, onClick: onTestModel }, busy === 'model' ? '测试中…' : '测试模型')),
+          h('div', { className: 'am-note' }, '直连地址：', h('span', { className: 'am-code' }, model?.baseUrl || form.modelBaseUrl || '未配置')),
           testResult ? h('pre', { className: 'am-pre', style: { marginTop: 10 } }, testResult) : null),
         h('div', { className: 'am-card am-section' },
-          h(Section, { title: 'OpenCode Go 复用', desc: 'DSH 里的 OpenCode Go 插件已经注册 provider；不要在这里重复填它的 API key。' }),
-          h('div', { className: 'am-note' },
-            '如果已安装 dsh-opencode-go，可把 provider 填为 ', h('span', { className: 'am-code' }, 'dsh-opencode-go'),
-            '，model 填 ', h('span', { className: 'am-code' }, 'deepseek-v4.1-flash'), '。免费路由可用 ',
-            h('span', { className: 'am-code' }, 'dsh-opencode-free'), '。'),
-          h('div', { className: 'am-note' }, '注意：Python 蒸馏 worker 仍走本地 8777 reasoner；这里的路由用于插件侧调用和验证，不会自动改写 worker 配置。')))
+          h(Section, {
+            title: 'API Keys',
+            desc: '按列表顺序轮换；某个 Key 返回 401/403/429/5xx 时自动尝试下一个。Key 只保存在本机 secrets.json（0600）。',
+          }),
+          keys.length === 0
+            ? h('div', { className: 'am-notice am-error' }, '还没有 Key。至少添加一个 Key 才能测试模型或调用蒸馏。')
+            : keys.map((key, index) => h('div', { className: 'am-row', key: key.id || `${index}` },
+              h('div', { className: 'am-row-main' },
+                h('div', { className: 'am-row-title' }, `${index + 1}. ${key.label || `Key ${index + 1}`}`),
+                h('div', { className: 'am-row-desc' }, h('span', { className: 'am-code' }, key.masked || '••••••••'))),
+              h('button', { className: 'am-btn danger', disabled: busy === 'key', onClick: () => onRemoveKey(key.id) }, '删除'))),
+          h('div', { className: 'am-grid two', style: { marginTop: 10 } },
+            h(Field, { label: '新 API Key', hint: '支持 sk-... 或其他 Bearer Key' },
+              h('input', {
+                className: 'am-input', type: 'password', value: keyValue,
+                placeholder: '粘贴一个 Key', autoComplete: 'off',
+                onChange: (e) => setKeyValue(e.target.value),
+              })),
+            h(Field, { label: '备注（可选）', hint: '例如 主账号 / 备用账号' },
+              h('input', { className: 'am-input', value: keyLabel, placeholder: '备用账号', onChange: (e) => setKeyLabel(e.target.value) }))),
+          h('div', { className: 'am-actions' },
+            h('button', { className: 'am-btn primary', disabled: busy === 'key' || keyValue.trim() === '', onClick: onAddKey }, busy === 'key' ? '添加中…' : '添加 Key')),
+          h('div', { className: 'am-note' }, `已保存 ${keys.length} 个 Key；请求会从列表中的下一个 Key 开始轮换。`)))
     }
 
-    function SettingsTab({ data, form, update, onSave, onSaveKey, keyValue, setKeyValue, clearKey, setClearKey, busy, notice }) {
+    function SettingsTab({ data, form, update, onSave, busy, notice }) {
       return h('div', null,
         notice ? h('div', { className: `am-notice ${notice.error ? 'am-error' : ''}` }, notice.text) : null,
         h('div', { className: 'am-card' },
@@ -249,19 +270,6 @@ window.__ModuleLoader__.load({
             h('input', { className: 'am-input', value: form.store, onChange: (e) => update({ store: e.target.value }) })),
           h('div', { className: 'am-actions' },
             h('button', { className: 'am-btn primary', disabled: busy === 'save', onClick: () => onSave() }, busy === 'save' ? '保存中…' : '保存路径'))),
-        h('div', { className: 'am-card am-section' },
-          h(Section, { title: 'OpenCode key', desc: '只保存在本机 ~/.dsh/agent-memory/secrets.json（0600），不会回传给页面。' }),
-          h('div', { className: 'am-actions' },
-            h('input', {
-              className: 'am-input', type: 'password', value: keyValue,
-              placeholder: form.opencodeKeySet ? '已保存（留空保持不变）' : '可选；DSH 路由不需要',
-              onChange: (e) => setKeyValue(e.target.value), style: { maxWidth: 360 },
-            }),
-            h('button', { className: 'am-btn primary', disabled: busy === 'key', onClick: () => onSaveKey(false) }, busy === 'key' ? '保存中…' : '保存 key'),
-            form.opencodeKeySet ? h('button', { className: 'am-btn danger', disabled: busy === 'key', onClick: () => onSaveKey(true) }, '清除') : null),
-          h('label', { className: 'am-note', style: { display: 'flex', gap: 7, alignItems: 'center', marginTop: 8 } },
-            h('input', { type: 'checkbox', checked: clearKey, onChange: (e) => setClearKey(e.target.checked) }), '保存时清除已存 key'),
-          h('div', { className: 'am-note' }, '这个 key 目前只供后续直连模式使用；DSH / OpenCode Go 路由由 DSH 凭据管理，不需要填这里。')),
         h('div', { className: 'am-card am-section' },
           h(Section, { title: '文档与高级参数', desc: '文档地址会显示在“文档”页；高级参数一般不用改。' }),
           h(Field, { label: '文档地址' },
@@ -324,7 +332,7 @@ window.__ModuleLoader__.load({
       const [recallResult, setRecallResult] = useState('')
       const [testResult, setTestResult] = useState('')
       const [keyValue, setKeyValue] = useState('')
-      const [clearKey, setClearKey] = useState(false)
+      const [keyLabel, setKeyLabel] = useState('')
       const noticeTimer = useRef(null)
 
       const call = useCallback((method, payload) => {
@@ -391,24 +399,33 @@ window.__ModuleLoader__.load({
         }
       }, [call, flash, form, load])
 
-      const saveKey = useCallback(async (clear) => {
+      const addKey = useCallback(async () => {
         setBusy('key')
         try {
-          const value = await call('settings-set', {
-            settings: form,
-            opencodeKey: clear ? '' : keyValue,
-            clearOpencodeKey: clear || clearKey,
-          })
-          setForm(value.settings)
+          await call('key-add', { key: keyValue, label: keyLabel })
           setKeyValue('')
-          setClearKey(false)
-          flash(clear || clearKey ? 'OpenCode key 已清除' : 'OpenCode key 已保存')
+          setKeyLabel('')
+          flash('API Key 已保存')
+          await load(true)
         } catch (error) {
           flash(error.message, true)
         } finally {
           setBusy('')
         }
-      }, [call, clearKey, flash, form, keyValue])
+      }, [call, flash, keyLabel, keyValue, load])
+
+      const removeKey = useCallback(async (id) => {
+        setBusy('key')
+        try {
+          await call('key-remove', { id })
+          flash('API Key 已删除')
+          await load(true)
+        } catch (error) {
+          flash(error.message, true)
+        } finally {
+          setBusy('')
+        }
+      }, [call, flash, load])
 
       const refresh = useCallback(() => load(), [load])
 
@@ -428,15 +445,15 @@ window.__ModuleLoader__.load({
       const testModel = useCallback(async () => {
         setBusy('model')
         try {
-          const value = await call('test-model', { provider: form.modelProvider, model: form.modelModel })
-          setTestResult(`${value.provider} / ${value.model} · ${value.elapsedMs}ms\n\n${value.text}`)
+          const value = await call('test-model', {})
+          setTestResult(`${value.model} · ${value.keyCount} 个 Key · ${value.elapsedMs}ms\n\n${value.text}`)
         } catch (error) {
           setTestResult('')
           flash(error.message, true)
         } finally {
           setBusy('')
         }
-      }, [call, flash, form])
+      }, [call, flash])
 
       const distill = useCallback(async () => {
         setBusy('distill')
@@ -480,7 +497,7 @@ window.__ModuleLoader__.load({
             h(Badge, { on: form.enabled }, form.enabled ? '自动召回开启' : '自动召回关闭'),
             h(Badge, { on: status.commandExists }, status.commandExists ? 'mem 可用' : 'mem 未找到'),
             h(Badge, { on: status.storeExists }, status.storeExists ? 'store 已连接' : 'store 未找到'),
-            h(Badge, { on: Boolean(status.model?.provider) }, status.model?.provider ? `${status.model.provider} / ${status.model.model}` : '未配置模型'))),
+            h(Badge, { on: Boolean(status.model?.hasKeys) }, status.model?.hasKeys ? `${status.model.model} · ${status.model.keyCount} Key` : '未配置模型 Key'))),
         h('div', { className: 'am-tabs' },
           [['overview', '概览'], ['recall', '召回'], ['model', '模型'], ['settings', '设置'], ['docs', '文档']].map(([id, label]) =>
             h('button', { key: id, className: 'am-tab', 'data-active': active === id ? 'true' : 'false', onClick: () => setTab(id) }, label))),
@@ -489,9 +506,13 @@ window.__ModuleLoader__.load({
           recallQuery: query, setRecallQuery: setQuery, recallResult, notice,
         }) : null,
         active === 'recall' ? h(RecallTab, { form, update, onSave: save, busy, notice }) : null,
-        active === 'model' ? h(ModelTab, { data, form, update, onSave: save, onTestModel: testModel, busy, testResult, notice }) : null,
+        active === 'model' ? h(ModelTab, {
+          data, form, update, onSave: save, onTestModel: testModel,
+          onAddKey: addKey, onRemoveKey: removeKey,
+          keyValue, setKeyValue, keyLabel, setKeyLabel, busy, testResult, notice,
+        }) : null,
         active === 'settings' ? h(SettingsTab, {
-          data, form, update, onSave: save, onSaveKey: saveKey, keyValue, setKeyValue, clearKey, setClearKey, busy, notice,
+          data, form, update, onSave: save, busy, notice,
         }) : null,
         active === 'docs' ? h(DocsTab, { form, update, onSave: save, onOpenDocs: openDocs, busy, notice }) : null)
     }

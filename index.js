@@ -1,19 +1,28 @@
+import { createModelClient } from './lib/model-client.js'
 import { createRecallHandler } from './lib/recall.js'
 import { registerBridge } from './lib/bridge.js'
 import { loadSettings } from './lib/settings.js'
 import { registerRpc } from './lib/rpc.js'
 
-export const inject = ['webServer', 'llm']
+export const inject = ['webServer']
 
 /**
  * Host half of the bundle. The MCP row still owns the nine memory tools; this
- * plugin owns automatic recall and the small settings/status endpoint used by
- * the Client panel. Settings persist under $DSH_HOME/agent-memory so bundle
- * upgrades do not overwrite the user's choices.
+ * plugin owns automatic recall, the settings/status endpoint, and an
+ * independent OpenAI-compatible model bridge backed by user-supplied keys.
+ * Nothing here reads DSH provider credentials.
  */
 export async function apply(ctx, config = {}) {
-  const { settings, opencodeKeySet } = await loadSettings(config)
-  const runtime = { settings, opencodeKeySet }
+  const { settings, keys } = await loadSettings(config)
+  const runtime = { settings, keys, modelClient: null }
+  runtime.rebuildModel = () => {
+    runtime.modelClient = createModelClient({
+      baseUrl: runtime.settings.modelBaseUrl,
+      model: runtime.settings.modelModel,
+      keys: runtime.keys,
+    })
+  }
+  runtime.rebuildModel()
 
   // Always register the listener; `enabled` is checked per step so the UI can
   // turn recall off without requiring a host restart.
@@ -36,7 +45,8 @@ export async function apply(ctx, config = {}) {
   }
 
   ctx.logger?.info?.(
-    `[agent-memory] recall ${settings.enabled ? 'enabled' : 'disabled'}; store=${settings.store}`,
+    `[agent-memory] recall ${settings.enabled ? 'enabled' : 'disabled'}; ` +
+    `model=${settings.modelModel}; keys=${runtime.keys.length}; store=${settings.store}`,
   )
 }
 

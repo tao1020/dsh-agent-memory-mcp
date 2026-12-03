@@ -24,6 +24,24 @@ function fakeRequest(body, { origin = 'http://127.0.0.1:63316', url = '/agent-me
   return req
 }
 
+function fakeCtx(onHandler) {
+  return {
+    get(name) {
+      if (name !== 'webServer') return undefined
+      return {
+        host: '127.0.0.1',
+        register(options) {
+          assert.equal(options.kind, 'prefix')
+          assert.equal(options.path, '/agent-memory/rpc')
+          onHandler(options.handler)
+          return () => {}
+        },
+      }
+    },
+    logger: { warn: () => {}, info: () => {} },
+  }
+}
+
 test('RPC status is same-origin and returns sanitized settings', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-rpc-'))
   const previous = process.env.DSH_HOME
@@ -35,32 +53,20 @@ test('RPC status is same-origin and returns sanitized settings', async () => {
       store: path.join(home, 'store'),
     })
     let handler
-    const ctx = {
-      get(name) {
-        if (name !== 'webServer') return undefined
-        return {
-          host: '127.0.0.1',
-          register(options) {
-            assert.equal(options.kind, 'prefix')
-            assert.equal(options.path, '/agent-memory/rpc')
-            handler = options.handler
-            return () => {}
-          },
-        }
-      },
-      logger: { warn: () => {}, info: () => {} },
-    }
-    const runtime = { settings, opencodeKeySet: false }
-    const dispose = registerRpc(ctx, runtime)
-    assert.equal(typeof dispose, 'function')
-    assert.equal(typeof handler, 'function')
+    registerRpc(fakeCtx((value) => { handler = value }), {
+      settings,
+      keys: [{ id: 'k1', label: '主账号', key: 'sk-secret-value' }],
+      modelClient: null,
+    })
 
     const ok = fakeResponse()
     await handler(fakeRequest({}), ok)
     assert.equal(ok.state.status, 200)
     const parsed = JSON.parse(ok.state.body)
     assert.equal(parsed.ok, true)
-    assert.equal(parsed.value.settings.opencodeKeySet, false)
+    assert.equal(parsed.value.settings.keyCount, 1)
+    assert.equal(parsed.value.settings.keys[0].masked, 'sk-s…alue')
+    assert.equal(parsed.value.settings.keys[0].key, undefined)
     assert.equal(parsed.value.settings.opencodeKey, undefined)
 
     const evil = fakeResponse()
@@ -77,51 +83,39 @@ test('RPC status is same-origin and returns sanitized settings', async () => {
   }
 })
 
-test('RPC test-model calls ctx.llm.stream and joins text deltas', async () => {
+test('RPC test-model uses the independent model client', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-model-'))
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
   try {
     let handler
     let seen
-    const ctx = {
-      get(name) {
-        if (name === 'webServer') {
-          return {
-            host: '127.0.0.1',
-            register(options) {
-              handler = options.handler
-              return () => {}
-            },
-          }
-        }
-        return undefined
-      },
-      llm: {
-        async *stream(options) {
-          seen = options
-          yield { type: 'text-delta', index: 0, text: 'O' }
-          yield { type: 'text-delta', index: 0, text: 'K' }
-        },
-      },
-      logger: { warn: () => {}, info: () => {} },
-    }
     const settings = normalizeSettings({
       command: '/bin/true',
       store: path.join(home, 'store'),
-      modelProvider: 'dsh-opencode-go',
       modelModel: 'deepseek-v4.1-flash',
     })
-    registerRpc(ctx, { settings, opencodeKeySet: false })
+    const runtime = {
+      settings,
+      keys: [{ id: 'k1', label: '主账号', key: 'sk-secret-value' }],
+      modelClient: {
+        async complete(options) {
+          seen = options
+          return { text: 'OK', model: 'deepseek-v4.1-flash', keyLabel: '主账号', attempts: 1 }
+        },
+      },
+      rebuildModel() {},
+    }
+    registerRpc(fakeCtx((value) => { handler = value }), runtime)
     const res = fakeResponse()
     await handler(fakeRequest({}, { url: '/agent-memory/rpc/test-model' }), res)
     assert.equal(res.state.status, 200)
     const parsed = JSON.parse(res.state.body)
     assert.equal(parsed.value.text, 'OK')
-    assert.equal(parsed.value.provider, 'dsh-opencode-go')
-    assert.equal(seen.provider, 'dsh-opencode-go')
-    assert.equal(seen.model, 'deepseek-v4.1-flash')
+    assert.equal(parsed.value.model, 'deepseek-v4.1-flash')
+    assert.equal(parsed.value.keyCount, 1)
     assert.equal(seen.messages[0].role, 'user')
+    assert.equal(seen.messages[0].content, 'Reply with exactly: OK')
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
@@ -129,33 +123,27 @@ test('RPC test-model calls ctx.llm.stream and joins text deltas', async () => {
   }
 })
 
-test('RPC test-model surfaces a failed finish instead of empty success', async () => {
+test('RPC test-model surfaces model failures', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-model-'))
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
   try {
     let handler
-    const ctx = {
-      get(name) {
-        if (name === 'webServer') {
-          return { host: '127.0.0.1', register(options) { handler = options.handler; return () => {} } }
-        }
-        return undefined
-      },
-      llm: {
-        async *stream() {
-          yield { type: 'finish', reason: { kind: 'error', failure: { message: 'quota exhausted' } } }
-        },
-      },
-      logger: { warn: () => {}, info: () => {} },
-    }
     const settings = normalizeSettings({
       command: '/bin/true',
       store: path.join(home, 'store'),
-      modelProvider: 'dsh-opencode-go',
-      modelModel: 'deepseek-v4.1-flash',
     })
-    registerRpc(ctx, { settings, opencodeKeySet: false })
+    const runtime = {
+      settings,
+      keys: [{ id: 'k1', label: '主账号', key: 'sk-secret-value' }],
+      modelClient: {
+        async complete() {
+          throw new Error('quota exhausted')
+        },
+      },
+      rebuildModel() {},
+    }
+    registerRpc(fakeCtx((value) => { handler = value }), runtime)
     const res = fakeResponse()
     await handler(fakeRequest({}, { url: '/agent-memory/rpc/test-model' }), res)
     assert.equal(res.state.status, 500)
