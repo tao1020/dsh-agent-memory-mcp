@@ -76,3 +76,55 @@ test('RPC status is same-origin and returns sanitized settings', async () => {
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('RPC test-model calls ctx.llm.stream and joins text deltas', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-model-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    let handler
+    let seen
+    const ctx = {
+      get(name) {
+        if (name === 'webServer') {
+          return {
+            host: '127.0.0.1',
+            register(options) {
+              handler = options.handler
+              return () => {}
+            },
+          }
+        }
+        return undefined
+      },
+      llm: {
+        async *stream(options) {
+          seen = options
+          yield { type: 'text-delta', index: 0, text: 'O' }
+          yield { type: 'text-delta', index: 0, text: 'K' }
+        },
+      },
+      logger: { warn: () => {}, info: () => {} },
+    }
+    const settings = normalizeSettings({
+      command: '/bin/true',
+      store: path.join(home, 'store'),
+      modelProvider: 'dsh-opencode-go',
+      modelModel: 'deepseek-v4.1-flash',
+    })
+    registerRpc(ctx, { settings, opencodeKeySet: false })
+    const res = fakeResponse()
+    await handler(fakeRequest({}, { url: '/agent-memory/rpc/test-model' }), res)
+    assert.equal(res.state.status, 200)
+    const parsed = JSON.parse(res.state.body)
+    assert.equal(parsed.value.text, 'OK')
+    assert.equal(parsed.value.provider, 'dsh-opencode-go')
+    assert.equal(seen.provider, 'dsh-opencode-go')
+    assert.equal(seen.model, 'deepseek-v4.1-flash')
+    assert.equal(seen.messages[0].role, 'user')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+  }
+})
