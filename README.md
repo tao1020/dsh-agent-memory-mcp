@@ -1,88 +1,116 @@
 # dsh-agent-memory-mcp
 
-DSH 的本地记忆包：把 `agent-memory` 的 9 个 MCP 工具和“每轮自动召回注入”放在同一个 Host bundle 里。
+DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注入 + 设置/状态面板 + 9 个显式 MCP 记忆工具**。
 
-它不复制 `dsh-prime-memory` 的图谱、房间、25 个工具或三写存储；只吸收一个关键行为：**在有新用户输入的那一步开始前，用本地 `mem recall` 查一次，把最多 3 条相关记忆作为一条可见的 `<relevant-memories>` 消息放在用户消息前**。
+它把两件事放在一个可安装的插件里：
+
+- `agent-memory-recall`：Host 插件，在 `agent/pre-step` 用本地 `mem recall` 取少量相关记忆，放在当前用户消息之前；
+- `agent-memory-mcp`：MCP 客户端，启动 `mem-mcp`，向模型提供 `memory_recall/read/record/correct/supersede/delete/trace/merge/feedback`。
+
+记忆的存储、索引、蒸馏仍由外部 Python kernel `tigerless-labs/agent-memory` 负责；本仓库不复制它的内核，也不复制 `dsh-prime-memory` 的源码。UI/设置页只参考其交互设计（见 [NOTICE](NOTICE)）。
+
+## 功能
+
+| 功能 | 说明 |
+|---|---|
+| 自动召回 | 只在新用户消息的 step 注入；最多 3 条 / 1200 字符；1.5 秒超时；失败静默放行 |
+| 去重 | 同一 agent 内按记忆名抑制 15 分钟；子智能体默认跳过 |
+| 设置面板 | DSH 设置 → 记忆：开关、预算、超时、store/命令路径、文档地址 |
+| 状态面板 | 索引大小、pending、write-jobs、MEMORY.md、连接状态 |
+| 手动操作 | 测试召回、测试连接、整理 3 个蒸馏任务 |
+| 模型路由 | 读取 DSH 默认模型，或填 `provider/model` 后用 `ctx.llm` 测试；可复用 `dsh-opencode-go` |
+| OpenCode key | 只存本机 `~/.dsh/agent-memory/secrets.json`（0600），不回传页面；DSH 路由不需要它 |
 
 ## 组成
 
-| 部分 | 作用 |
+| 文件/部分 | 作用 |
 |---|---|
-| `@deepseek-ai/dsh-mcp-client` | 启动 `mem-mcp`，向模型提供 9 个显式工具：`memory_recall/read/record/correct/supersede/delete/trace/merge/feedback` |
-| `agent-memory-recall` | 本仓库的 Host 插件；只听 `agent/pre-step`，不常驻、不扫会话、不新增工具 |
-| Python kernel | `tigerless-labs/agent-memory` 的 `mem` / `mem-mcp`，仍由它负责记录、索引、蒸馏和存储 |
+| `index.js` | Host 入口：`agent/pre-step` + 注册同源 RPC |
+| `lib/recall.js` | CLI 调用、查询截断、结果过滤、预算、去重、失败放行 |
+| `lib/settings.js` | 默认值、路径检测、设置/secret 持久化、状态统计 |
+| `lib/rpc.js` | `/agent-memory/rpc/*`：状态、设置、测试、召回、整理 |
+| `client.js` | Client bundle：设置页 `settings.section`，纯 React + 主题变量 |
+| `cordis.patch.yml` | MCP 行 + Host 行；本机默认路径 |
+| Python kernel | `mem` / `mem-mcp`；不在本仓库内 |
 
 ## 安装
 
-前置条件：
+前置：
 
 - DSH `>=0.2.1-rc.5`，Node `>=22.16.0`；
-- 本地有 `agent-memory` 的 Python 虚拟环境，`mem` 和 `mem-mcp` 可执行；
-- 记忆库已经存在，例如 `/Users/tao/agent-memory-store`。
+- 本地有 `agent-memory` Python venv，`mem` 和 `mem-mcp` 可执行；
+- 记忆库存在，例如 `~/agent-memory-store`。
 
-在 DSH 里用 `plugin_manager install_bundle` 指向本目录（绝对路径）。这是本地 link 安装，不需要 npm 发布。
+```bash
+# 1) 让 DSH 识别 bundle（绝对路径）
+#    在 DSH 里执行 plugin_manager install_bundle /Users/tao/code/dsh-agent-memory-mcp
 
-`cordis.patch.yml` 里是本机默认路径；换机器或换库时只改这一处：
-
-```yaml
-config:
-  command: /path/to/agent-memory/.venv/bin/mem
-  store: /path/to/agent-memory-store
+# 2) 如果装过 dsh-prime-memory，先停用/卸载它，避免双份注入
+#    plugin_manager set_bundle dsh-prime-memory enabled:false
+#    plugin_manager remove_bundle dsh-prime-memory
 ```
 
-`command` 和 `store` 必须与你自己的 kernel 一致；`mem-mcp` 的路径在同一个 patch 的 MCP 行里。
+Host 插件改动需要**完全重启 DSH**（不是刷新页面）。重启后：
 
-安装后重启 DSH，打开一次新会话，确认：
+1. 设置 → 记忆，确认“自动召回开启”、store/命令存在；
+2. 新开一轮对话，问一个已有记忆相关的问题；
+3. 会话中出现一条来源为 `plugin:agent-memory` 的 `<relevant-memories>` 消息；
+4. 同一会话下一轮不应重复注入同一条。
 
-1. 工具列表里仍有 `mcp__memory__*` 9 个工具；
-2. 问一个和已有记忆有关的问题，会话里出现一条 `<relevant-memories>` 的 user 消息；
-3. 同一会话紧接的下一轮没有重复注入同一条记忆。
+排查：`plugin_manager list_plugins` 里应出现 `agent-memory-recall` 且 `fiberPhase:"active"`；没有就退出 DSH 再打开。
 
-如果第 2 步没有出现：
+## 设置
 
-- 用 `plugin_manager list_bundles` 确认本 bundle 是 `enabled:true`、`installed:true`；
-- 用 `plugin_manager list_plugins` 确认 `agent-memory-recall` 是 `fiberPhase:"active"`；没有这一行就完全退出 DSH 再打开，普通页面刷新不会挂载新的 Host 插件；
-- 手动跑一次 `mem recall "最近在做什么" --json --limit 3`，确认 CLI 本身有结果；CLI 失败时插件会静默放行，不会报错打断对话。
-
-## 配置
+设置页写入 `~/.dsh/agent-memory/settings.json`；bundle patch 只作为初始默认值。字段：
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `enabled` | `true` | 总开关 |
-| `command` | `mem` | `mem` CLI 绝对路径；patch 里必须写绝对路径 |
-| `store` | 空 | 设置 `AGENT_MEMORY_STORE`；空则沿用进程环境 |
-| `timeoutMs` | `1500` | 单次召回超时；失败静默跳过，不阻塞对话 |
+| `enabled` | `true` | 自动召回总开关 |
+| `command` | 自动检测 | `mem` 绝对路径；检测顺序见 `lib/settings.js` |
+| `store` | 自动检测 | 设置 `AGENT_MEMORY_STORE` |
+| `timeoutMs` | `1500` | 单次召回超时，失败静默跳过 |
 | `limit` | `5` | 向 CLI 请求的候选数 |
-| `maxItems` | `3` | 最多注入几条 |
-| `maxChars` | `1200` | 整条注入消息的字符预算 |
-| `maxQueryChars` | `2000` | 查询文本截断长度 |
-| `minScore` | `1` | 低于该分数的候选丢弃 |
-| `dedupeTtlMs` | `900000` | 同一 agent 已注入记忆的压制时间；`0` 关闭去重 |
-| `skipSubagents` | `true` | 子智能体会话不注入，避免重复 |
-| `tailMessages` | `8` | 查询只取会话末尾 N 条消息 |
-| `sourceKind` | `plugin:agent-memory` | 注入消息的署名 |
+| `maxItems` | `3` | 最多注入条数（1–5） |
+| `maxChars` | `1200` | 整条注入消息预算（200–4000） |
+| `maxQueryChars` | `2000` | 查询文本截断 |
+| `minScore` | `1` | 低于分数的候选丢弃 |
+| `dedupeTtlMs` | `900000` | 同一 agent 去重窗口；`0` 关闭 |
+| `skipSubagents` | `true` | 子智能体不注入 |
+| `tailMessages` | `8` | 查询只取会话末尾 N 条 |
+| `modelProvider` / `modelModel` | 空 | 空 = 用 DSH 默认模型 |
+| `docsUrl` | 本仓库 README | 设置页“打开文档” |
+
+## 模型
+
+- 默认路由：`ctx.get('agentDefaultModel').currentSelection()`；当前桌面配置通常是 `dsh-opencode-go / deepseek-v4.1-flash`。
+- 自定义：设置 provider/model 后，`test-model` 通过 `ctx.llm.stream` 发一条最小请求。`GenerateOptions` 不含 apiKey/baseURL；凭证由 provider 插件管理。
+- 复用 OpenCode Go：填 `dsh-opencode-go`（付费）或 `dsh-opencode-free`（免费）；不要在本插件里重复保存它的 key。
+- **边界**：Python 蒸馏 worker 仍走本地 `127.0.0.1:8777` reasoner；本插件的模型路由用于插件侧调用/验证，尚未替代 worker 的模型配置。这样不会把“UI 能测模型”误说成“蒸馏已经切模型”。
 
 ## 行为边界
 
-- 只在 `agent/pre-step` 返回 `kind: 'enter'` 且本步包含新的用户消息时工作；纯工具步不查。
-- 先 `await next()`，再展开 `decision` 改写 `messages`，保留 `startsRequestSeries`；不劫持其他监听器。
-- 召回失败、CLI 缺失、JSON 损坏、超时、空结果都直接放行原 decision。
-- 只读 `mem recall`，不写记忆、不启动 HTTP、不访问网络。
-- 去重是进程内 Map，DSH 重启后清空；这是有意的，重启后重新注入一次可以接受。
-- 不解决“模型不调用 `memory_recall`”之外的写入/蒸馏问题；写入仍由 `dsh-memory-sync` 和 `dsh-mem-reasoner` 负责。
+- 只在 `agent/pre-step` 的 `kind:'enter'` 且本步有新的 user 消息时工作；纯工具步不查。
+- 先 `await next()`，再展开 `{ ...decision, messages }`，保留 `startsRequestSeries`。
+- 召回失败、CLI 缺失、JSON 损坏、超时、空结果都返回原 decision。
+- 只读 `mem recall`；`整理` 按钮才会调用 `mem distill --drain`。
+- 去重是进程内 Map，重启清空。
+- 不新增 session event type、不写会话日志、不扫 `~/.dsh/sessions`、不启额外端口。
+- 不搬 prime 的图谱/房间/25 工具/三写存储/DRSC 硬依赖。
 
 ## 开发
 
 ```bash
+node --check index.js
 node --test
 ```
 
-测试不依赖 DSH、不依赖 Python；`createRecallHandler` 可以注入假 `recall`，覆盖注入、去重、失败放行、子智能体跳过和预算截断。
+测试覆盖：召回注入/去重/失败放行/子智能体/预算、设置 round-trip 与 secret 脱敏、RPC 同源校验、Client 注册。
 
 ## 上游与许可
 
-- kernel：`tigerless-labs/agent-memory`，MIT，本地固定 commit `2648ba02d3c0364f9787f0e8fb49f69f47d2e3f7`；
-- 设计参考：`drscrewdriver/dsh-prime-memory` v0.29.9，MIT，commit `86f759059adecfe1ab966237e6f51c95e813e427`；只参考 pre-step 注入、去重和预算思路，未复制代码；
-- 设计链：`JunNanLYS/dsh-layered-memory`，MIT；`TencentCloud/TencentDB-Agent-Memory` 只作概念来源，许可证未验证，未复制代码。
+- kernel：`tigerless-labs/agent-memory`，MIT，固定 commit `2648ba02d3c0364f9787f0e8fb49f69f47d2e3f7`；
+- UI/交互设计参考：`drscrewdriver/dsh-prime-memory` v0.29.9，MIT，commit `86f759059adecfe1ab966237e6f51c95e813e427`；只参考 slot、RPC、设置页和模型路由的做法，未复制源码；
+- 设计链：`JunNanLYS/dsh-layered-memory`，MIT；
+- `TencentCloud/TencentDB-Agent-Memory` 只作概念来源，许可证未验证，未复制代码。
 
 详见 [NOTICE](NOTICE) 和 [AGENTS.md](AGENTS.md)。

@@ -24,3 +24,6 @@
         skipSubagents: true
         tailMessages: 8
         sourceKind: plugin:agent-memory
+        modelProvider: ''
+        modelModel: ''
+        docsUrl: 'https://github.com/tao1020/dsh-agent-memory-mcp#readme'

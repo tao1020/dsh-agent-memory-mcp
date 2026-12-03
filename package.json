@@ -1,16 +1,18 @@
 {
   "name": "@local/agent-memory-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "DSH host plugin that injects relevant agent-memory records before each user step.",
+  "description": "DSH memory bundle: automatic recall plus a settings/status panel for a local agent-memory store.",
   "type": "module",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "client.js",
     "lib",
     "cordis.patch.yml",
     "locale",
@@ -24,10 +26,15 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
     }
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "check": "node --check index.js && node --check client.js && node --check lib/recall.js && node --check lib/settings.js && node --check lib/rpc.js"
   },
   "engines": {
     "node": ">=22.16.0"

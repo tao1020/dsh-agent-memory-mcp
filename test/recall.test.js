@@ -180,7 +180,7 @@ test('createRecallHandler skips subagents and steps without new user text', asyn
   assert.equal(calls, 0)
 })
 
-test('apply registers exactly one pre-step listener', () => {
+test('apply registers exactly one pre-step listener', async () => {
   const listeners = new Map()
   const ctx = {
     on(name, handler) {
@@ -188,14 +188,20 @@ test('apply registers exactly one pre-step listener', () => {
       return () => {}
     },
   }
-  apply(ctx, { enabled: true, command: '/bin/true' })
+  await apply(ctx, { enabled: true, command: '/bin/true' })
   assert.equal(listeners.size, 1)
   assert.equal(typeof listeners.get('agent/pre-step'), 'function')
 })
 
-test('apply can be disabled', () => {
+test('disabled config keeps the listener but does not inject', async () => {
   const listeners = new Map()
   const ctx = { on(name, handler) { listeners.set(name, handler); return () => {} } }
-  apply(ctx, { enabled: false })
-  assert.equal(listeners.size, 0)
+  await apply(ctx, { enabled: false, command: '/bin/true' })
+  assert.equal(listeners.size, 1)
+  const decision = { kind: 'enter', messages: [userMessage('hello')] }
+  const result = await listeners.get('agent/pre-step')(
+    { agent: { id: 'agent-1' }, messages: [userMessage('hello')], signal: { aborted: false } },
+    async () => decision,
+  )
+  assert.equal(result, decision)
 })
