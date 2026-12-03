@@ -20,6 +20,7 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 | 状态面板 | 索引大小、pending、write-jobs、MEMORY.md、连接状态 |
 | 手动操作 | 测试召回、测试连接、整理 3 个蒸馏任务 |
 | 模型路由 | 读取 DSH 默认模型，或填 `provider/model` 后用 `ctx.llm` 测试；可复用 `dsh-opencode-go` |
+| 模型桥 | Host 在本机同端口提供 OpenAI 兼容 `/agent-memory/v1/chat/completions`；reasoner 优先走桥，失败回退免费 OpenCode |
 | OpenCode key | 只存本机 `~/.dsh/agent-memory/secrets.json`（0600），不回传页面；DSH 路由不需要它 |
 
 ## 组成
@@ -30,6 +31,7 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 | `lib/recall.js` | CLI 调用、查询截断、结果过滤、预算、去重、失败放行 |
 | `lib/settings.js` | 默认值、路径检测、设置/secret 持久化、状态统计 |
 | `lib/rpc.js` | `/agent-memory/rpc/*`：状态、设置、测试、召回、整理 |
+| `lib/bridge.js` | loopback-only OpenAI 兼容桥；`ctx.llm.stream`；`bridge.json`（0600） |
 | `client.js` | Client bundle：`settings.section` + `sidebar.panellist` + `main`，纯 React + 主题变量 |
 | `cordis.patch.yml` | MCP 行 + Host 行；本机默认路径 |
 | Python kernel | `mem` / `mem-mcp`；不在本仓库内 |
@@ -86,7 +88,9 @@ Host 插件改动需要**完全重启 DSH**（不是刷新页面）。重启后�
 - 默认路由：`ctx.get('agentDefaultModel').currentSelection()`；当前桌面配置通常是 `dsh-opencode-go / deepseek-v4.1-flash`。
 - 自定义：设置 provider/model 后，`test-model` 通过 `ctx.llm.stream` 发一条最小请求。`GenerateOptions` 不含 apiKey/baseURL；凭证由 provider 插件管理。
 - 复用 OpenCode Go：填 `dsh-opencode-go`（付费）或 `dsh-opencode-free`（免费）；不要在本插件里重复保存它的 key。
-- **边界**：Python 蒸馏 worker 仍走本地 `127.0.0.1:8777` reasoner；本插件的模型路由用于插件侧调用/验证，尚未替代 worker 的模型配置。这样不会把“UI 能测模型”误说成“蒸馏已经切模型”。
+- 桥接：Host 在同一个 DSH web 端口注册 `/agent-memory/v1/chat/completions`，只接受 loopback + 随机 token；token 写在 `~/.dsh/agent-memory/bridge.json`（0600）。它把 OpenAI 请求转成 `ctx.llm.stream`。
+- `mem` 的 `executor.model = "opencode-go/deepseek-v4.1-flash"` 会被桥映射为 `dsh-opencode-go/deepseek-v4.1-flash`；OpenCode Go 的 key 校验、账号轮换、额度和冷却都由 provider 插件处理。
+- **边界**：Python worker 仍向 `127.0.0.1:8777` 的 reasoner 发请求；reasoner 先读 `bridge.json` 走桥，桥失败才回退免费 OpenCode CLI。桥不支持 `stream:true`；`mem` 的 text 模式不使用 streaming。
 
 ## 行为边界
 
@@ -95,7 +99,7 @@ Host 插件改动需要**完全重启 DSH**（不是刷新页面）。重启后�
 - 召回失败、CLI 缺失、JSON 损坏、超时、空结果都返回原 decision。
 - 只读 `mem recall`；`整理` 按钮才会调用 `mem distill --drain`。
 - 去重是进程内 Map，重启清空。
-- 不新增 session event type、不写会话日志、不扫 `~/.dsh/sessions`、不启额外端口。
+- 不新增 session event type、不写会话日志、不扫 `~/.dsh/sessions`、不启额外端口；模型桥复用 DSH web 端口。
 - 不搬 prime 的图谱/房间/25 工具/三写存储/DRSC 硬依赖。
 
 ## 开发
@@ -105,7 +109,7 @@ node --check index.js
 node --test
 ```
 
-测试覆盖：召回注入/去重/失败放行/子智能体/预算、设置 round-trip 与 secret 脱敏、RPC 同源校验、Client 注册。
+测试覆盖：召回注入/去重/失败放行/子智能体/预算、设置 round-trip 与 secret 脱敏、RPC 同源校验、Client 注册、模型桥的 provider 映射/请求解析/流式累积/鉴权。
 
 ## 上游与许可
 

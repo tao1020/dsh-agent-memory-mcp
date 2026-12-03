@@ -21,7 +21,8 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - `lib/recall.js`：CLI 调用、查询截断、结果过滤、预算、进程内去重、失败放行。
 - `lib/settings.js`：设置默认值/校验/持久化、路径检测、secret、状态统计。
 - `lib/rpc.js`：同源 JSON RPC；Host/Origin 校验；测试连接/模型/召回/整理。
-- `client.js`：Client bundle；注册 `settings.section`（id `agent-memory`，order 200）、`sidebar.panellist`（id `agent-memory`，order 7）和 `main`（key `agent-memory`）；三处共用 `Panel`，保证侧栏和设置都能打开；不 import `@deepseek-ai/dsh-client-ui-primitives`。
+- `lib/bridge.js`：loopback-only OpenAI 兼容桥；`ctx.llm.stream`；`bridge.json`（0600）保存 URL/token。
+- `client.js`：Client bundle；注册 `settings.section`（id `agent-memory`，order 5）、`sidebar.panellist`（id `agent-memory`，order 7）和 `main`（key `agent-memory`）；三处共用 `Panel`，保证侧栏和设置都能打开；不 import `@deepseek-ai/dsh-client-ui-primitives`。
 - `cordis.patch.yml`：MCP 行 + Host 行；绝对路径是本机默认值。
 - `test/`：不依赖 DSH/Python 的单元测试。
 - `README.md` / `docs/DETAIL.md` / `NOTICE`：安装、设置、行为边界、归属。
@@ -35,6 +36,8 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - Client 只用主题变量 `--dsw-alias-*`；自绘 SVG/div；不要 import Harness client 包。
 - 设置页只通过 `/agent-memory/rpc/*` 读写；RPC 必须保留 Host/Origin 同源校验；secret 只能进 `secrets.json`（0600），不能进 settings、日志或响应。
 - 模型统一走 `ctx.llm.stream`，默认路由用 `agentDefaultModel.currentSelection()`；不要读 `dsh-opencode-go` 的 key，也不要硬编码 provider 凭据。
+- 模型桥必须保持 loopback-only、`auth:'anonymous'` + 随机 token、1MB body 上限；`bridge.json` 0600，不能把 token 写日志或返回页面。
+- 桥只支持非流式 `chat/completions`；如需 streaming，先补 SSE 和取消/断连测试，不要直接把 `stream:true` 当成功。
 - 不复制 prime 的源码、prompt、注释、工具描述；只按行为规格独立实现。
 - 改预算/去重/查询/设置逻辑时，先加测试再改实现；`node --test` 必须全绿。
 
@@ -53,5 +56,6 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - 子智能体默认跳过；父会话记忆不会自动带给子智能体。
 - 只读召回；`整理` 才会触发 `mem distill`，实际蒸馏仍由外部 reasoner 执行。
 - 本插件不做会话扫描、不做后台定时；`dsh-memory-sync`/launchd 仍在插件外。
-- 模型路由目前用于插件侧测试/调用，未替换 Python worker 的模型配置。
-- Client 只注册一个设置分节；没有独立侧栏、图谱或管理页。
+- Python worker 仍向 `127.0.0.1:8777` 发请求；reasoner 优先走桥，桥不可用才回退免费 OpenCode CLI。
+- 桥依赖 Host 的 webServer 和 `ctx.llm`；DSH 未启动或 Host 未 active 时，`bridge.json` 不存在，reasoner 自动回退。
+- Client 注册设置分节、侧栏入口和 main 面板；没有图谱或独立管理页。

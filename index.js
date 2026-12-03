@@ -1,4 +1,5 @@
 import { createRecallHandler } from './lib/recall.js'
+import { registerBridge } from './lib/bridge.js'
 import { loadSettings } from './lib/settings.js'
 import { registerRpc } from './lib/rpc.js'
 
@@ -19,13 +20,19 @@ export async function apply(ctx, config = {}) {
   ctx.on('agent/pre-step', createRecallHandler(settings))
 
   const rpc = () => registerRpc(ctx, runtime)
+  const bridge = () => registerBridge(ctx, runtime)
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => {
-      const dispose = rpc()
-      return typeof dispose === 'function' ? dispose : () => {}
+      const disposeRpc = rpc()
+      const disposeBridge = bridge()
+      return () => {
+        if (typeof disposeRpc === 'function') disposeRpc()
+        if (typeof disposeBridge === 'function') disposeBridge()
+      }
     })
   } else {
     rpc()
+    bridge()
   }
 
   ctx.logger?.info?.(
