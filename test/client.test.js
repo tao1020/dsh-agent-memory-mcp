@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
 
-test('client bundle registers one Memory settings section', async () => {
+test('client bundle registers settings, sidebar and main entries', async () => {
   let registration
   const React = {
     createElement: () => null,
@@ -24,25 +24,30 @@ test('client bundle registers one Memory settings section', async () => {
   assert.equal(module.inject.length, 1)
   assert.equal(module.inject[0], 'slots')
 
-  let spec
-  let component
+  const registrations = []
   const ctx = {
     slots: {
       inject(owner, callback) {
-        assert.equal(owner, 'settings.section')
+        assert.ok(['settings.section', 'sidebar.panellist', 'main'].includes(owner))
         callback()
       },
       register(value, view) {
-        spec = value
-        component = view
+        registrations.push({ spec: value, view })
       },
     },
   }
   module.apply(ctx)
-  assert.equal(spec.name, 'settings.section')
-  assert.equal(spec.id, 'agent-memory')
-  assert.equal(spec.order, 200)
-  assert.equal(spec.label, '记忆')
-  assert.equal(typeof component, 'function')
-  assert.equal(typeof spec.inject().rpc, 'function')
+  assert.equal(registrations.length, 3)
+  const settings = registrations.find(({ spec }) => spec.name === 'settings.section')
+  const sidebar = registrations.find(({ spec }) => spec.name === 'sidebar.panellist')
+  const main = registrations.find(({ spec }) => spec.name === 'main')
+  assert.equal(settings.spec.id, 'agent-memory')
+  assert.equal(settings.spec.order, 5)
+  assert.equal(settings.spec.label, '记忆')
+  assert.equal(typeof settings.spec.inject().rpc, 'function')
+  assert.equal(sidebar.spec.id, 'agent-memory')
+  assert.equal(sidebar.spec.label, '记忆')
+  assert.equal(typeof sidebar.view, 'function')
+  assert.equal(main.spec.key, 'agent-memory')
+  assert.equal(typeof main.view, 'function')
 })

@@ -7,6 +7,9 @@ window.__ModuleLoader__.load({
 
     const CSS = `
       .am-root{--am-accent:var(--dsw-alias-brand-primary,#6f5bd3);--am-bg:var(--dsw-alias-bg-base,#fff);--am-card:var(--dsw-alias-bg-elevated,#f7f7fa);--am-line:var(--dsw-alias-border,#e4e4ec);--am-text:var(--dsw-alias-text-primary,#1f2329);--am-muted:var(--dsw-alias-text-secondary,#6b7280);max-width:1060px;margin:0 auto;padding:22px 24px 44px;color:var(--am-text);font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+      .am-side{display:flex;align-items:center;gap:8px;min-width:0;padding:2px 0;color:inherit}
+      .am-side-icon{width:17px;height:17px;flex:none;color:var(--dsw-alias-brand-primary,#6f5bd3)}
+      .am-side-text{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .am-hero{position:relative;overflow:hidden;border:1px solid var(--am-line);border-radius:18px;padding:20px 22px;background:linear-gradient(135deg,color-mix(in srgb,var(--am-accent) 13%,transparent),transparent 62%),var(--am-card)}
       .am-hero:after{content:"";position:absolute;right:-46px;top:-56px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--am-accent) 26%,transparent),transparent 68%);pointer-events:none}
       .am-kicker{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--am-muted);font-weight:700}
@@ -302,6 +305,19 @@ window.__ModuleLoader__.load({
           h('pre', { className: 'am-pre' }, '1. 在“设置”里确认 mem 路径和 store。\n2. 在“召回”里开启自动注入。\n3. 新开一轮对话，插件会在用户消息前注入相关记忆。\n4. “概览 → 整理”可手动 drain 3 个任务。')))
     }
 
+    function SidePanelEntry() {
+      return h('div', { className: 'am-side' },
+        h('svg', {
+          className: 'am-side-icon', viewBox: '0 0 24 24', fill: 'none',
+          stroke: 'currentColor', strokeWidth: '1.8', strokeLinecap: 'round',
+          strokeLinejoin: 'round', 'aria-hidden': 'true',
+        },
+          h('rect', { x: '7', y: '7', width: '10', height: '10', rx: '2' }),
+          h('path', { d: 'M9 3v2M12 3v2M15 3v2M9 19v2M12 19v2M15 19v2M3 9h2M3 12h2M3 15h2M19 9h2M19 12h2M19 15h2' }),
+          h('path', { d: 'M10 10h4v4h-4z' })),
+        h('span', { className: 'am-side-text' }, '记忆'))
+    }
+
     function Panel(props) {
       const [data, setData] = useState(null)
       const [form, setForm] = useState(null)
@@ -487,12 +503,24 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        const rpc = (method, payload) => post(method, payload)
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: 'agent-memory',
-          order: 200,
+          order: 5,
           label: '记忆',
-          inject: () => ({ rpc: (method, payload) => post(method, payload) }),
+          inject: () => ({ rpc }),
+        }, Panel))
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: 'agent-memory',
+          order: 7,
+          label: '记忆',
+        }, SidePanelEntry))
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: 'agent-memory',
+          inject: () => ({ rpc }),
         }, Panel))
       },
     }

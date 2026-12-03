@@ -15,7 +15,8 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 |---|---|
 | 自动召回 | 只在新用户消息的 step 注入；最多 3 条 / 1200 字符；1.5 秒超时；失败静默放行 |
 | 去重 | 同一 agent 内按记忆名抑制 15 分钟；子智能体默认跳过 |
-| 设置面板 | DSH 设置 → 记忆：开关、预算、超时、store/命令路径、文档地址 |
+| 可视化入口 | 左侧栏“记忆”直接打开完整面板；同一面板也挂在“设置 → 记忆” |
+| 设置面板 | 开关、预算、超时、store/命令路径、文档地址 |
 | 状态面板 | 索引大小、pending、write-jobs、MEMORY.md、连接状态 |
 | 手动操作 | 测试召回、测试连接、整理 3 个蒸馏任务 |
 | 模型路由 | 读取 DSH 默认模型，或填 `provider/model` 后用 `ctx.llm` 测试；可复用 `dsh-opencode-go` |
@@ -29,7 +30,7 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 | `lib/recall.js` | CLI 调用、查询截断、结果过滤、预算、去重、失败放行 |
 | `lib/settings.js` | 默认值、路径检测、设置/secret 持久化、状态统计 |
 | `lib/rpc.js` | `/agent-memory/rpc/*`：状态、设置、测试、召回、整理 |
-| `client.js` | Client bundle：设置页 `settings.section`，纯 React + 主题变量 |
+| `client.js` | Client bundle：`settings.section` + `sidebar.panellist` + `main`，纯 React + 主题变量 |
 | `cordis.patch.yml` | MCP 行 + Host 行；本机默认路径 |
 | Python kernel | `mem` / `mem-mcp`；不在本仓库内 |
 
@@ -52,12 +53,12 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 
 Host 插件改动需要**完全重启 DSH**（不是刷新页面）。重启后：
 
-1. 设置 → 记忆，确认“自动召回开启”、store/命令存在；
+1. 左侧栏点“记忆”，或设置 → 记忆，确认“自动召回开启”、store/命令存在；
 2. 新开一轮对话，问一个已有记忆相关的问题；
 3. 会话中出现一条来源为 `plugin:agent-memory` 的 `<relevant-memories>` 消息；
 4. 同一会话下一轮不应重复注入同一条。
 
-排查：`plugin_manager list_plugins` 里应出现 `agent-memory-recall` 且 `fiberPhase:"active"`；没有就退出 DSH 再打开。
+排查：`plugin_manager list_plugins` 里应出现 `agent-memory-recall` 且 `fiberPhase:"active"`；没有就退出 DSH 再打开。若 Host 已 active 但侧栏仍无“记忆”，检查 Client bundle 是否加载、DSH 控制台是否有 `client-modules` 报错，再按一次 unlag 的刷新。
 
 ## 设置
 

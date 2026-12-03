@@ -21,7 +21,7 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - `lib/recall.js`：CLI 调用、查询截断、结果过滤、预算、进程内去重、失败放行。
 - `lib/settings.js`：设置默认值/校验/持久化、路径检测、secret、状态统计。
 - `lib/rpc.js`：同源 JSON RPC；Host/Origin 校验；测试连接/模型/召回/整理。
-- `client.js`：Client bundle；只注册 `settings.section`（id `agent-memory`，order 200）；不 import `@deepseek-ai/dsh-client-ui-primitives`。
+- `client.js`：Client bundle；注册 `settings.section`（id `agent-memory`，order 200）、`sidebar.panellist`（id `agent-memory`，order 7）和 `main`（key `agent-memory`）；三处共用 `Panel`，保证侧栏和设置都能打开；不 import `@deepseek-ai/dsh-client-ui-primitives`。
 - `cordis.patch.yml`：MCP 行 + Host 行；绝对路径是本机默认值。
 - `test/`：不依赖 DSH/Python 的单元测试。
 - `README.md` / `docs/DETAIL.md` / `NOTICE`：安装、设置、行为边界、归属。
