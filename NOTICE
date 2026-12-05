@@ -35,6 +35,16 @@ Upstream projects and licenses
    Use: runtime provider `dsh-opencode-go`; this repository does not copy or
    reimplement its provider code. Users may select it through `ctx.llm`.
 
+6. magic-context
+   Repository: https://github.com/cortexkit/magic-context
+   License: MIT
+   Version reviewed: 0.36.x
+   Use: design reference only for tiered memory injection (compact pointer
+   lines plus on-demand expansion), relative-time hints on injected memories,
+   de-prioritizing event-type memories, and a memory health panel that surfaces
+   pending proposals. No source code, prompts, comments, styles, or tool
+   descriptions were copied.
+
 This project contains an independent reimplementation of design ideas.
 No source code from the projects above is copied.
 

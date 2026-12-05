@@ -11,6 +11,7 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 | `tigerless-labs/agent-memory` | commit `2648ba02d3c0364f9787f0e8fb49f69f47d2e3f7` | MIT | `mem` / `mem-mcp` / store 格式；不 vendor，不在本仓库改 Python |
 | `drscrewdriver/dsh-prime-memory` | v0.29.9，commit `86f759059adecfe1ab966237e6f51c95e813e427` | MIT | 参考 Client slot、同源 RPC、设置页、模型路由的**做法**；**没有复制源码/prompt/注释** |
 | `JunNanLYS/dsh-layered-memory` | 未固定 | MIT | 分层记忆设计链参考；没有复制代码 |
+| `cortexkit/magic-context` | 0.36.x，未固定 | MIT | 分层注入、相对时间、体检面板的**做法**参考；没有复制源码/prompt/注释 |
 | `TencentCloud/TencentDB-Agent-Memory` | 未固定 | 未验证 | 只作概念来源；没有复制代码/prompt |
 
 固定版本的原因：上游 `agent-memory` 的 CLI JSON、store 路径和 MCP 工具名可能变化；升级前先对比 commit，再改 `lib/recall.js`、`lib/settings.js` 和测试。prime 只作设计参考；每次借鉴新点要在 `NOTICE` 补一行。
@@ -20,7 +21,7 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - `index.js`：Host 入口；`inject=['webServer']`，注册 `agent/pre-step`、`/agent-memory/rpc` 和 `/agent-memory/v1`。
 - `lib/recall.js`：CLI 调用、查询截断、结果过滤、预算、进程内去重、失败放行。
 - `lib/settings.js`：设置默认值/校验/持久化、路径检测、secret、状态统计。
-- `lib/rpc.js`：同源 JSON RPC；Host/Origin 校验；测试连接/模型/召回/整理。
+- `lib/rpc.js`：同源 JSON RPC；Host/Origin 校验；测试连接/模型/召回/整理；`health` 并行读 `inspect`/`proposals`/`dream-status`。
 - `lib/model-client.js`：独立 OpenAI 兼容客户端；多 Key 轮换、超时、错误分类；不读 DSH 凭据。
 - `lib/bridge.js`：loopback-only OpenAI 兼容桥；调用独立客户端；`bridge.json`（0600）保存 URL/token。
 - `client.js`：Client bundle；注册 `settings.section`（id `agent-memory`，order 5）、`sidebar.panellist`（id `agent-memory`，order 7）和 `main`（key `agent-memory`）；三处共用 `Panel`，保证侧栏和设置都能打开；不 import `@deepseek-ai/dsh-client-ui-primitives`。
@@ -43,6 +44,8 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - 桥只支持非流式 `chat/completions`；如需 streaming，先补 SSE 和取消/断连测试，不要直接把 `stream:true` 当成功。
 - 不复制 prime 的源码、prompt、注释、工具描述；只按行为规格独立实现。
 - 改预算/去重/查询/设置逻辑时，先加测试再改实现；`node --test` 必须全绿。
+- `health` 只读、必须容错：任一命令失败只丢该段并写进 `errors`，不能整条 RPC 报错；`mem proposals` 约 8 秒，禁止放进 20 秒自动刷新或 `agent/pre-step`。
+- 召回新增布尔设置（`deprioritizeEvents`、`relativeTime`）默认 `true`，用 `!== false` 归一化；注入行超过预算时跳过当前候选继续找更短的，别退回“一条长的挡掉全部”。
 
 ## 同步上游的方法
 

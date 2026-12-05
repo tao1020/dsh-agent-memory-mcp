@@ -1,6 +1,6 @@
 {
   "name": "@local/agent-memory-mcp",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "DSH memory bundle: automatic recall plus a settings/status panel for a local agent-memory store.",
   "type": "module",

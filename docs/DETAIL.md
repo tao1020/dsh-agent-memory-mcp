@@ -15,8 +15,8 @@
 2. 只在 `decision.kind === 'enter'` 且本步有新的 user 消息时工作；
 3. 跳过子智能体（`skipSubagents`）；
 4. 取会话末尾最多 8 条消息，截到 2000 字符，调用 `mem recall <query> --json --limit 5`；
-5. 过滤 `status !== active`、低分、重复、已注入的记录；
-6. 最多 3 条，压进 1200 字符，生成一条 `<relevant-memories>` user 消息；
+5. 过滤 `status !== active`、低分、重复、已注入的记录；`deprioritizeEvents` 打开时 event 类排到最后，组内保持 kernel 原序；
+6. 最多 3 条，压进 1200 字符；预算不够时跳过当前候选继续找更短的，一条都放不下才回退到截断版；`relativeTime` 打开时非 event 记忆带相对时间（`[fact · 3 天前]`），event 不加（abstract 本身已带日期）；生成一条 `<relevant-memories>` user 消息；
 7. 用 `{ ...decision, messages: [injection, ...decision.messages] }` 返回，保留 `startsRequestSeries`。
 
 去重是进程内 `Map`，按 agent + 记忆名记录，默认 15 分钟。召回失败、超时、空结果、CLI 不存在都返回原 decision。
@@ -32,7 +32,8 @@ Client 通过 `POST /agent-memory/rpc/<method>` 访问 Host：
 | `settings-set` | 保存设置；不接收 key |
 | `keys-list` | 列出脱敏 Key、数量、当前模型配置 |
 | `key-add` / `key-remove` | 追加/删除 Key；key 只进 `secrets.json` |
-| `test-connection` | `mem inspect --json` |
+| `test-connection` | `mem inspect --json`，返回 `total`/`active`/`invalid` |
+| `health` | 并行跑 `inspect`/`proposals`/`dream-status`，任一失败只丢该段并写进 `errors` |
 | `test-model` | 独立模型客户端最小请求（至少 1 个 Key） |
 | `recall` | 直接跑一次 `mem recall` |
 | `distill` | `mem distill --drain --max 3 --json` |

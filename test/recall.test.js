@@ -3,9 +3,11 @@ import test from 'node:test'
 import {
   buildQuery,
   createRecallHandler,
+  formatAge,
   formatHits,
   hasNewUserMessage,
   normalizeConfig,
+  sortHits,
 } from '../lib/recall.js'
 import { apply } from '../index.js'
 
@@ -30,6 +32,8 @@ const options = {
   skipSubagents: true,
   tailMessages: 8,
   sourceKind: 'plugin:agent-memory',
+  deprioritizeEvents: true,
+  relativeTime: true,
 }
 
 const hit = (name, abstract, extra = {}) => ({
@@ -204,4 +208,155 @@ test('disabled config keeps the listener but does not inject', async () => {
     async () => decision,
   )
   assert.equal(result, decision)
+})
+
+test('formatHits skips an over-budget hit and still packs a later short one', () => {
+  const result = formatHits(
+    [hit('long', 'x'.repeat(500)), hit('short', 'short one')],
+    { ...options, maxItems: 3, maxChars: 400 },
+    new Map(),
+    0,
+  )
+  assert.ok(result)
+  assert.deepEqual(result.ids, ['short'])
+  assert.match(result.text, /short one/)
+  assert.doesNotMatch(result.text, /x{20}/)
+  assert.ok(result.text.length <= 400)
+})
+
+test('formatHits truncates a lone over-budget hit and still caps maxItems', () => {
+  const truncated = formatHits(
+    [hit('long', 'y'.repeat(500))],
+    { ...options, maxItems: 1, maxChars: 300 },
+    new Map(),
+    0,
+  )
+  assert.ok(truncated)
+  assert.deepEqual(truncated.ids, ['long'])
+  assert.match(truncated.text, /…/)
+  assert.ok(truncated.text.length <= 300)
+
+  const capped = formatHits(
+    [hit('a', 'one'), hit('b', 'two'), hit('c', 'three')],
+    { ...options, maxItems: 2, maxChars: 1200 },
+    new Map(),
+    0,
+  )
+  assert.deepEqual(capped.ids, ['a', 'b'])
+  assert.doesNotMatch(capped.text, /three/)
+})
+
+test('sortHits moves event hits last and keeps the order within each group', () => {
+  const hits = [
+    hit('event-a', 'e1', { type: 'event', score: 99 }),
+    hit('fact-b', 'f1', { score: 5 }),
+    hit('event-c', 'e2', { type: 'event', score: 3 }),
+    hit('fact-d', 'f2', { score: 1 }),
+  ]
+  const sorted = sortHits(hits, { ...options, deprioritizeEvents: true })
+  assert.deepEqual(sorted.map((h) => h.name), ['fact-b', 'fact-d', 'event-a', 'event-c'])
+
+  const unsorted = sortHits(hits, { ...options, deprioritizeEvents: false })
+  assert.deepEqual(unsorted.map((h) => h.name), ['event-a', 'fact-b', 'event-c', 'fact-d'])
+})
+
+test('sortHits does not mutate the input array', () => {
+  const hits = [
+    hit('event-a', 'e1', { type: 'event' }),
+    hit('fact-b', 'f1'),
+  ]
+  const before = hits.slice()
+  const sorted = sortHits(hits, options)
+  assert.notEqual(sorted, hits)
+  assert.deepEqual(hits, before)
+  assert.deepEqual(sorted.map((h) => h.name), ['fact-b', 'event-a'])
+})
+
+test('formatHits puts a lower-scored fact before a higher-scored event', () => {
+  const result = formatHits(
+    [
+      hit('event-high', 'event body', { type: 'event', score: 99 }),
+      hit('fact-low', 'fact body', { score: 1 }),
+    ],
+    { ...options, deprioritizeEvents: true, relativeTime: false },
+    new Map(),
+    0,
+  )
+  assert.ok(result)
+  assert.deepEqual(result.ids, ['fact-low', 'event-high'])
+  assert.ok(result.text.indexOf('fact body') < result.text.indexOf('event body'))
+})
+
+test('formatAge reports relative ages at every tier', () => {
+  const now = Date.parse('2026-01-01T00:00:00.000Z')
+  const at = (ms) => new Date(now - ms).toISOString()
+  assert.equal(formatAge(at(0), now), '刚刚')
+  assert.equal(formatAge(at(59_000), now), '刚刚')
+  assert.equal(formatAge(at(60_000), now), '1 分钟前')
+  assert.equal(formatAge(at(59 * 60_000), now), '59 分钟前')
+  assert.equal(formatAge(at(60 * 60_000), now), '1 小时前')
+  assert.equal(formatAge(at(23 * 3_600_000), now), '23 小时前')
+  assert.equal(formatAge(at(24 * 3_600_000), now), '1 天前')
+  assert.equal(formatAge(at(29 * 86_400_000), now), '29 天前')
+  assert.equal(formatAge(at(30 * 86_400_000), now), '1 个月前')
+  assert.equal(formatAge(at(364 * 86_400_000), now), '12 个月前')
+  assert.equal(formatAge(at(365 * 86_400_000), now), '1 年前')
+  assert.equal(formatAge(at(800 * 86_400_000), now), '2 年前')
+  assert.equal(formatAge(at(-60_000), now), '刚刚')
+  assert.equal(formatAge('', now), '')
+  assert.equal(formatAge('not-a-date', now), '')
+  assert.equal(formatAge(undefined, now), '')
+  assert.equal(formatAge(null, now), '')
+})
+
+test('formatHits annotates fact age but never event age', () => {
+  const now = Date.parse('2026-01-01T00:00:00.000Z')
+  const updated = new Date(now - 2 * 3_600_000).toISOString()
+  const result = formatHits(
+    [
+      hit('fact-a', 'fact body', { updated }),
+      hit('event-a', '2025-12-31 event body', { type: 'event', updated }),
+    ],
+    { ...options, relativeTime: true },
+    new Map(),
+    now,
+  )
+  assert.ok(result)
+  assert.match(result.text, /- \[fact · 2 小时前\] fact body/)
+  assert.match(result.text, /- \[event\] 2025-12-31 event body/)
+  assert.doesNotMatch(result.text, /event ·/)
+})
+
+test('formatHits omits age annotations when relativeTime is false', () => {
+  const now = Date.parse('2026-01-01T00:00:00.000Z')
+  const updated = new Date(now - 2 * 3_600_000).toISOString()
+  const result = formatHits(
+    [hit('fact-a', 'fact body', { updated })],
+    { ...options, relativeTime: false },
+    new Map(),
+    now,
+  )
+  assert.ok(result)
+  assert.match(result.text, /- \[fact\] fact body/)
+  assert.doesNotMatch(result.text, /- \[fact ·/)
+})
+
+test('formatHits keeps inactive, low-score, duplicate and seen filters', () => {
+  const seen = new Map([['seen-one', 1]])
+  const result = formatHits(
+    [
+      hit('inactive', 'inactive body', { status: 'archived' }),
+      hit('low', 'low body', { score: 0.5 }),
+      hit('dup', 'first dup'),
+      hit('dup', 'second dup'),
+      hit('seen-one', 'already injected'),
+      hit('ok', 'kept'),
+    ],
+    { ...options, maxItems: 5, maxChars: 1200 },
+    seen,
+    0,
+  )
+  assert.ok(result)
+  assert.deepEqual(result.ids, ['dup', 'ok'])
+  assert.doesNotMatch(result.text, /inactive body|low body|second dup|already injected/)
 })

@@ -13,18 +13,19 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 
 | 功能 | 说明 |
 |---|---|
-| 自动召回 | 只在新用户消息的 step 注入；最多 3 条 / 1200 字符；1.5 秒超时；失败静默放行 |
+| 自动召回 | 只在新用户消息的 step 注入；最多 3 条 / 1200 字符；1.5 秒超时；失败静默放行；event 类记忆降权、其余带相对时间 |
 | 去重 | 同一 agent 内按记忆名抑制 15 分钟；子智能体默认跳过 |
 | 可视化入口 | 左侧栏“记忆”直接打开完整面板；同一面板也挂在“设置 → 记忆” |
 | 设置面板 | 开关、预算、超时、store/命令路径、文档地址 |
 | 状态面板 | 索引大小、待确认建议、活跃写入任务、MEMORY.md、连接状态 |
+| 记忆体检 | 直接读 `mem proposals`/`inspect`/`dream-status`：提案按类型分组、失效记忆数、Dream 状态；提案命令约 8 秒，按需加载，不进 20 秒轮询 |
 | 手动操作 | 测试召回、测试连接、整理会话（只处理蒸馏任务） |
 | 独立模型 API | 插件自己直连 OpenAI 兼容端点，不经过 DSH provider；必须在设置里填至少一个 Key |
 | 多 Key 轮换 | 按列表顺序轮换；401/403/429/5xx 自动切下一个 Key；全部失败才报错 |
 | 模型桥 | Host 在本机同端口提供 OpenAI 兼容 `/agent-memory/v1/chat/completions`；reasoner 优先走桥，桥失败直接报错；只有桥文件缺失才回退免费 OpenCode |
 | API Key 安全 | 多个 Key 只存本机 `~/.dsh/agent-memory/secrets.json`（0600），页面只显示脱敏值 |
 
-状态面板里的“待确认建议”来自 `.state/pending`，是需要逐条确认的记忆提案，不是等待蒸馏的会话；“写入队列”只统计活跃的 write-job，`succeeded`/`cancelled` 是保留的历史记录，不会自动消失。
+状态面板里的“待确认建议”来自 `.state/pending`，不是 kernel 的提案队列；“写入队列”只统计活跃的 write-job，`succeeded`/`cancelled` 是保留的历史记录，不会自动消失。真实的 `mem proposals` 积压（合并/取代/摘要复核）在“体检”标签页，点开才加载。
 
 ## 组成
 
@@ -33,7 +34,7 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 | `index.js` | Host 入口：`agent/pre-step` + 注册同源 RPC |
 | `lib/recall.js` | CLI 调用、查询截断、结果过滤、预算、去重、失败放行 |
 | `lib/settings.js` | 默认值、路径检测、设置/secret 持久化、状态统计 |
-| `lib/rpc.js` | `/agent-memory/rpc/*`：状态、设置、测试、召回、整理 |
+| `lib/rpc.js` | `/agent-memory/rpc/*`：状态、设置、测试、体检、召回、整理 |
 | `lib/model-client.js` | 独立 OpenAI 兼容客户端；多 Key 轮换、超时、错误分类；不读 DSH 凭据 |
 | `lib/bridge.js` | loopback-only OpenAI 兼容桥；调用上面的独立客户端；`bridge.json`（0600） |
 | `client.js` | Client bundle：`settings.section` + `sidebar.panellist` + `main`，纯 React + 主题变量 |
@@ -83,6 +84,8 @@ Host 插件改动需要**完全重启 DSH**（不是刷新页面）。重启后�
 | `minScore` | `1` | 低于分数的候选丢弃 |
 | `dedupeTtlMs` | `900000` | 同一 agent 去重窗口；`0` 关闭 |
 | `skipSubagents` | `true` | 子智能体不注入 |
+| `deprioritizeEvents` | `true` | event 类记忆排在规则/事实之后，避免流水账挤掉结论 |
+| `relativeTime` | `true` | 注入时给非 event 记忆标相对时间 |
 | `tailMessages` | `8` | 查询只取会话末尾 N 条 |
 | `modelBaseUrl` | OpenCode Go chat-completions | 独立模型端点；默认 `https://opencode.ai/inference/go/openai/v1` |
 | `modelModel` | `deepseek-v4.1-flash` | 发送给端点的模型名 |
@@ -125,13 +128,14 @@ node --check index.js
 node --test
 ```
 
-测试覆盖：召回注入/去重/失败放行/子智能体/预算、设置 round-trip 与 secret 脱敏、多 Key 轮换/失败切换、RPC 同源校验、Client 注册、模型桥的请求解析/独立客户端/鉴权。
+测试覆盖：召回注入/去重/失败放行/子智能体/预算打包/event 降权/相对时间、设置 round-trip 与 secret 脱敏、多 Key 轮换/失败切换、RPC 同源校验与体检聚合（含单命令失败降级）、Client 注册、模型桥的请求解析/独立客户端/鉴权。
 
 ## 上游与许可
 
 - kernel：`tigerless-labs/agent-memory`，MIT，固定 commit `2648ba02d3c0364f9787f0e8fb49f69f47d2e3f7`；
 - UI/交互设计参考：`drscrewdriver/dsh-prime-memory` v0.29.9，MIT，commit `86f759059adecfe1ab966237e6f51c95e813e427`；只参考 slot、RPC、设置页和模型路由的做法，未复制源码；
 - 设计链：`JunNanLYS/dsh-layered-memory`，MIT；
+- 分层注入/相对时间/体检面板的设计参考：`cortexkit/magic-context` 0.36.x，MIT，未复制源码；
 - `TencentCloud/TencentDB-Agent-Memory` 只作概念来源，许可证未验证，未复制代码。
 
 详见 [NOTICE](NOTICE) 和 [AGENTS.md](AGENTS.md)。

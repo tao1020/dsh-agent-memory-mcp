@@ -206,6 +206,22 @@ window.__ModuleLoader__.load({
               h('div', { className: 'am-row-title' }, '子智能体跳过'),
               h('div', { className: 'am-row-desc' }, '避免 subagent 继承父会话记忆，降低噪声。')),
             h(Toggle, { on: form.skipSubagents, onChange: () => onSave({ skipSubagents: !form.skipSubagents }) })),
+          h('div', { className: 'am-row' },
+            h('div', { className: 'am-row-main' },
+              h('div', { className: 'am-row-title' }, '事件类记忆降权'),
+              h('div', { className: 'am-row-desc' }, 'event 类记忆排在规则/事实之后，避免流水账挤掉结论')),
+            h(Toggle, {
+              on: form.deprioritizeEvents !== false,
+              onChange: () => onSave({ deprioritizeEvents: form.deprioritizeEvents === false }),
+            })),
+          h('div', { className: 'am-row' },
+            h('div', { className: 'am-row-main' },
+              h('div', { className: 'am-row-title' }, '注入时标注相对时间'),
+              h('div', { className: 'am-row-desc' }, '例如 [fact · 3 天前]，让模型判断记忆是否过时')),
+            h(Toggle, {
+              on: form.relativeTime !== false,
+              onChange: () => onSave({ relativeTime: form.relativeTime === false }),
+            })),
           h('div', { className: 'am-grid two', style: { marginTop: 12 } },
             h(Field, { label: '最多注入条数', hint: '1–5 条；默认 3' },
               h('input', { className: 'am-input', type: 'number', min: 1, max: 5, value: form.maxItems, onChange: (e) => update({ maxItems: e.target.value }) })),
@@ -325,6 +341,93 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M10 10h4v4h-4z' }))
     }
 
+    const PROPOSAL_KIND_LABELS = {
+      'abstract-review': '摘要复核',
+      merge: '合并',
+      supersede: '取代',
+    }
+
+    function proposalKindLabel(kind) {
+      return PROPOSAL_KIND_LABELS[kind] ?? (kind || '未知类型')
+    }
+
+    function HealthTab({ health, loading, onReload, notice }) {
+      const inspect = health?.inspect ?? null
+      const proposals = health?.proposals ?? null
+      const dream = health?.dream ?? null
+      const errors = Array.isArray(health?.errors) ? health.errors : []
+      const byKind = proposals?.byKind ?? {}
+      const kindOrder = ['merge', 'supersede', 'abstract-review']
+      const kindNotes = kindOrder.map((kind) => `${proposalKindLabel(kind)} ${byKind[kind] ?? 0}`)
+      for (const [kind, count] of Object.entries(byKind)) {
+        if (!kindOrder.includes(kind)) kindNotes.push(`${proposalKindLabel(kind)} ${count}`)
+      }
+      const groups = Object.entries(byKind)
+        .sort((a, b) => b[1] - a[1])
+        .map(([kind, count]) => ({
+          kind,
+          count,
+          items: (proposals?.sample ?? []).filter((item) => (item.kind || 'unknown') === kind),
+        }))
+      return h('div', null,
+        notice ? h('div', { className: `am-notice ${notice.error ? 'am-error' : ''}` }, notice.text) : null,
+        h('div', { className: 'am-card' },
+          h(Section, {
+            title: '记忆体检',
+            desc: '直接读取 mem inspect / proposals / dream-status；提案命令较慢（约 8 秒），不参与面板的自动刷新。',
+            right: h('button', { className: 'am-btn primary', disabled: loading, onClick: onReload },
+              loading ? '体检中…（约 8 秒）' : '重新体检'),
+          }),
+          errors.length > 0
+            ? h('div', { className: 'am-notice am-error' },
+              h('div', null, '部分命令失败，已显示可用数据'),
+              h('div', { className: 'am-row-desc' }, errors.map((error) => `${error.cmd}：${error.message}`).join('；')))
+            : null,
+          !health ? h('div', { className: 'am-empty' }, loading ? '正在读取记忆体检数据…' : '还没有体检数据，点“重新体检”开始。') : null,
+          health && Number.isFinite(health.elapsedMs)
+            ? h('div', { className: 'am-note' }, `耗时 ${health.elapsedMs}ms（三条命令并行执行）`)
+            : null),
+        health ? h('div', { className: 'am-grid am-section' },
+          h(Stat, {
+            label: '待确认提案',
+            value: proposals ? proposals.count : '—',
+            note: proposals ? kindNotes.join(' · ') : '提案命令失败',
+          }),
+          h(Stat, {
+            label: '失效记忆',
+            value: inspect && inspect.invalid !== null ? inspect.invalid : '—',
+            note: inspect && inspect.total !== null ? `共 ${inspect.total} 条` : 'inspect 命令失败',
+          }),
+          h(Stat, {
+            label: 'Dream 状态',
+            value: dream?.status ?? '—',
+            note: dream && dream.sessionsSince !== null ? `已 ${dream.sessionsSince} 个会话未跑` : 'dream-status 命令失败',
+          })) : null,
+        health ? h('div', { className: 'am-card am-section' },
+          h(Section, {
+            title: '待确认提案清单',
+            desc: proposals && proposals.count > 0
+              ? `共 ${proposals.count} 条，按类型分组；最多显示 ${Math.min((proposals.sample ?? []).length, 20)} 条样本`
+              : '来自 mem proposals --json',
+          }),
+          groups.length === 0
+            ? h('div', { className: 'am-empty' }, '没有待确认的提案。')
+            : groups.map((group) => h('div', { key: group.kind, className: 'am-section' },
+              h('div', { className: 'am-section-title' }, `${proposalKindLabel(group.kind)} · ${group.count}`),
+              group.items.length === 0
+                ? h('div', { className: 'am-empty' }, '这次返回的样本里没有这一类。')
+                : group.items.map((item, index) => h('div', { className: 'am-row', key: item.id || `${group.kind}-${index}` },
+                  h('div', { className: 'am-row-main' },
+                    h('div', { className: 'am-row-title' }, proposalKindLabel(item.kind || group.kind)),
+                    h('div', { className: 'am-row-desc' }, item.reason || '没有给出原因'),
+                    (item.targets ?? []).length > 0
+                      ? h('div', { className: 'am-row-desc' }, '目标：', h('span', { className: 'am-code' }, (item.targets ?? []).join(' / ')))
+                      : null,
+                    item.evidence
+                      ? h('div', { className: 'am-row-desc' }, h('span', { className: 'am-code' }, item.evidence))
+                      : null)))))) : null)
+    }
+
     function Panel(props) {
       const [data, setData] = useState(null)
       const [form, setForm] = useState(null)
@@ -336,6 +439,8 @@ window.__ModuleLoader__.load({
       const [testResult, setTestResult] = useState('')
       const [keyValue, setKeyValue] = useState('')
       const [keyLabel, setKeyLabel] = useState('')
+      const [health, setHealth] = useState(null)
+      const [healthBusy, setHealthBusy] = useState(false)
       const noticeTimer = useRef(null)
 
       const call = useCallback((method, payload) => {
@@ -458,6 +563,25 @@ window.__ModuleLoader__.load({
         }
       }, [call, flash])
 
+      // Health takes ~8s because of mem proposals, so load it only on demand
+      // instead of in the 20s refresh loop.
+      const loadHealth = useCallback(async () => {
+        setHealthBusy(true)
+        try {
+          const value = await call('health')
+          setHealth(value)
+        } catch (error) {
+          flash(error.message, true)
+        } finally {
+          setHealthBusy(false)
+        }
+      }, [call, flash])
+
+      useEffect(() => {
+        if (tab !== 'health' || health !== null) return
+        loadHealth()
+      }, [tab, health, loadHealth])
+
       const distill = useCallback(async () => {
         setBusy('distill')
         try {
@@ -506,12 +630,13 @@ window.__ModuleLoader__.load({
             h(Badge, { on: status.storeExists }, status.storeExists ? 'store 已连接' : 'store 未找到'),
             h(Badge, { on: Boolean(status.model?.hasKeys) }, status.model?.hasKeys ? `${status.model.model} · ${status.model.keyCount} Key` : '未配置模型 Key'))),
         h('div', { className: 'am-tabs' },
-          [['overview', '概览'], ['recall', '召回'], ['model', '模型'], ['settings', '设置'], ['docs', '文档']].map(([id, label]) =>
+          [['overview', '概览'], ['health', '体检'], ['recall', '召回'], ['model', '模型'], ['settings', '设置'], ['docs', '文档']].map(([id, label]) =>
             h('button', { key: id, className: 'am-tab', 'data-active': active === id ? 'true' : 'false', onClick: () => setTab(id) }, label))),
         active === 'overview' ? h(Overview, {
           data, form, busy, onRefresh: refresh, onDistill: distill, onTestRecall: testRecall,
           recallQuery: query, setRecallQuery: setQuery, recallResult, notice,
         }) : null,
+        active === 'health' ? h(HealthTab, { health, loading: healthBusy, onReload: loadHealth, notice }) : null,
         active === 'recall' ? h(RecallTab, { form, update, onSave: save, busy, notice }) : null,
         active === 'model' ? h(ModelTab, {
           data, form, update, onSave: save, onTestModel: testModel,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
@@ -39,6 +39,66 @@ function fakeCtx(onHandler) {
       }
     },
     logger: { warn: () => {}, info: () => {} },
+  }
+}
+
+/**
+ * Write a stand-in `mem` executable that answers the three health commands with
+ * fixed JSON. Passing proposalsError makes that one command exit non-zero.
+ */
+async function fakeMemScript(home, { proposalsError = false } = {}) {
+  const dir = path.join(home, 'fake-mem')
+  await mkdir(dir, { recursive: true })
+  await writeFile(path.join(dir, 'inspect.json'), JSON.stringify({
+    total: 1992,
+    active: 1992,
+    invalid: 168,
+    dangling_links: [],
+    unreadable: [],
+  }))
+  await writeFile(path.join(dir, 'proposals.json'), JSON.stringify({
+    proposals: [
+      { id: 'p1', kind: 'supersede', reason: 'abstracts overlap above the proposal threshold', targets: ['a', 'b'], evidence: 'similarity=0.75' },
+      { id: 'p2', kind: 'abstract-review', reason: 'abstract needs review', targets: ['c'], evidence: 'similarity=0.6' },
+      { id: 'p3', kind: 'merge', reason: 'duplicate facts', targets: ['d', 'e'], evidence: 'exact match' },
+    ],
+  }))
+  await writeFile(path.join(dir, 'dream.json'), JSON.stringify({
+    status: 'idle',
+    sessions_since: 38,
+    completed_sessions: 38,
+    last_completed_at: '',
+    last_error: '',
+    write_settled: false,
+  }))
+  const proposalsCase = proposalsError
+    ? '  proposals) echo "proposals exploded" >&2; exit 2 ;;'
+    : `  proposals) cat "${dir}/proposals.json" ;;`
+  const script = path.join(dir, 'mem')
+  await writeFile(script, `#!/bin/sh
+case "$1" in
+  inspect) cat "${dir}/inspect.json" ;;
+${proposalsCase}
+  dream-status) cat "${dir}/dream.json" ;;
+  *) echo "unexpected command: $1" >&2; exit 3 ;;
+esac
+`)
+  await chmod(script, 0o755)
+  return script
+}
+
+async function withHandler(settings, run) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-rpc-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    let handler
+    registerRpc(fakeCtx((value) => { handler = value }), { settings, keys: [], modelClient: null })
+    await run(handler)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
   }
 }
 
@@ -152,5 +212,99 @@ test('RPC test-model surfaces model failures', async () => {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
     await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('RPC health aggregates inspect, proposals and dream status', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-health-'))
+  try {
+    const command = await fakeMemScript(home)
+    const settings = normalizeSettings({ command, store: path.join(home, 'store') })
+    let handler
+    registerRpc(fakeCtx((value) => { handler = value }), { settings, keys: [], modelClient: null })
+
+    const res = fakeResponse()
+    await handler(fakeRequest({}, { url: '/agent-memory/rpc/health' }), res)
+    assert.equal(res.state.status, 200)
+    const value = JSON.parse(res.state.body).value
+
+    assert.equal(value.proposals.count, 3)
+    assert.deepEqual(value.proposals.byKind, { supersede: 1, 'abstract-review': 1, merge: 1 })
+    assert.equal(value.proposals.sample.length, 3)
+    assert.deepEqual(value.proposals.sample[0], {
+      id: 'p1',
+      kind: 'supersede',
+      reason: 'abstracts overlap above the proposal threshold',
+      targets: ['a', 'b'],
+      evidence: 'similarity=0.75',
+    })
+    assert.deepEqual(value.inspect, { total: 1992, active: 1992, invalid: 168, dangling: 0, unreadable: 0 })
+    assert.deepEqual(value.dream, {
+      status: 'idle',
+      sessionsSince: 38,
+      completedSessions: 38,
+      lastCompletedAt: null,
+      lastError: null,
+      writeSettled: false,
+    })
+    assert.deepEqual(value.errors, [])
+    assert.ok(Number.isFinite(value.elapsedMs))
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('RPC health keeps partial data when one command fails', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-health-'))
+  try {
+    const command = await fakeMemScript(home, { proposalsError: true })
+    const settings = normalizeSettings({ command, store: path.join(home, 'store') })
+    let handler
+    registerRpc(fakeCtx((value) => { handler = value }), { settings, keys: [], modelClient: null })
+
+    const res = fakeResponse()
+    await handler(fakeRequest({}, { url: '/agent-memory/rpc/health' }), res)
+    assert.equal(res.state.status, 200)
+    const value = JSON.parse(res.state.body).value
+
+    assert.equal(value.proposals, null)
+    assert.equal(value.inspect.total, 1992)
+    assert.equal(value.inspect.invalid, 168)
+    assert.equal(value.dream.status, 'idle')
+    assert.equal(value.errors.length, 1)
+    assert.equal(value.errors[0].cmd, 'proposals')
+    assert.match(value.errors[0].message, /proposals exploded/)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('RPC test-connection returns inspect counts', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-health-'))
+  try {
+    const command = await fakeMemScript(home)
+    const settings = normalizeSettings({ command, store: path.join(home, 'store') })
+    let handler
+    registerRpc(fakeCtx((value) => { handler = value }), { settings, keys: [], modelClient: null })
+
+    const res = fakeResponse()
+    await handler(fakeRequest({}, { url: '/agent-memory/rpc/test-connection' }), res)
+    assert.equal(res.state.status, 200)
+    const value = JSON.parse(res.state.body).value
+    assert.deepEqual(value.summary, { total: 1992, active: 1992, invalid: 168 })
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('RPC rejects methods outside the whitelist', async () => {
+  const settings = normalizeSettings({ command: '/bin/true', store: '/tmp/agent-memory-store' })
+  for (const method of ['healthz', 'nope']) {
+    await withHandler(settings, async (handler) => {
+      const res = fakeResponse()
+      await handler(fakeRequest({}, { url: `/agent-memory/rpc/${method}` }), res)
+      assert.equal(res.state.status, 404)
+      assert.equal(JSON.parse(res.state.body).error.code, 'not_found')
+    })
   }
 })
