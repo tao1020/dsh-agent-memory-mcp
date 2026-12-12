@@ -51,3 +51,72 @@ test('client bundle registers settings, sidebar and main entries', async () => {
   assert.equal(main.spec.key, 'agent-memory')
   assert.equal(typeof main.view, 'function')
 })
+
+function loadModule(sandbox = {}) {
+  let registration
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    useCallback: () => () => {},
+    useEffect: () => {},
+    useMemo: () => ({}),
+    useRef: () => ({ current: null }),
+    useState: () => [null, () => {}],
+  }
+  const context = {
+    window: { __ModuleLoader__: { load: (value) => { registration = value } } },
+    require: (id) => (id === 'react' ? React : {}),
+    ...sandbox,
+  }
+  return Promise.resolve().then(async () => {
+    vm.runInNewContext(await readFile(new URL('../client.js', import.meta.url), 'utf8'), context)
+    return registration.factory((id) => (id === 'react' ? React : {}))
+  })
+}
+
+function applyModule(module) {
+  const registrations = []
+  const ctx = {
+    slots: {
+      inject(owner, callback) {
+        callback()
+      },
+      register(value, view) {
+        registrations.push({ spec: value, view })
+      },
+    },
+  }
+  module.apply(ctx)
+  return registrations
+}
+
+test('sidebar entry sizes its glyph from the host size prop', async () => {
+  const module = await loadModule()
+  const sidebar = applyModule(module).find(({ spec }) => spec.name === 'sidebar.panellist')
+  assert.equal(typeof sidebar.view, 'function')
+
+  const sized = sidebar.view({ size: 22, active: false })
+  assert.equal(sized.type, 'svg')
+  assert.equal(sized.props.width, 22)
+  assert.equal(sized.props.height, 22)
+
+  const fallback = sidebar.view({})
+  assert.equal(fallback.props.width, 17)
+  assert.equal(fallback.props.height, 17)
+})
+
+test('client bundle injects panel styles as soon as it applies', async () => {
+  const head = {
+    children: [],
+    appendChild(node) { this.children.push(node) },
+  }
+  const document = {
+    head,
+    getElementById: () => null,
+    createElement: () => ({ id: '', textContent: '' }),
+  }
+  const module = await loadModule({ document })
+  applyModule(module)
+  assert.equal(head.children.length, 1)
+  assert.equal(head.children[0].id, 'agent-memory-panel-style')
+  assert.ok(head.children[0].textContent.includes('.am-side-icon'))
+})

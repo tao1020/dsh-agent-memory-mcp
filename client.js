@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
       .am-root::-webkit-scrollbar-track{background:transparent}
       .am-root::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--am-muted) 38%,transparent);border:2px solid transparent;border-radius:999px;background-clip:padding-box}
       .am-root::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--am-muted) 58%,transparent);background-clip:padding-box}
-      .am-side-icon{width:17px;height:17px;flex:none;color:var(--am-accent)}
+      .am-side-icon{flex:none;color:var(--am-accent)}
       .am-hero{position:relative;overflow:hidden;border:1px solid var(--am-line);border-radius:18px;padding:20px 22px;background:linear-gradient(135deg,color-mix(in srgb,var(--am-accent) 13%,transparent),transparent 62%),var(--am-card)}
       .am-hero:after{content:"";position:absolute;right:-46px;top:-56px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--am-accent) 26%,transparent),transparent 68%);pointer-events:none}
       .am-kicker{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--am-muted);font-weight:700}
@@ -73,6 +73,18 @@ window.__ModuleLoader__.load({
       @media(max-width:820px){.am-root{max-height:calc(100vh - 64px);padding:16px 14px 34px}.am-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.am-split{grid-template-columns:1fr}.am-title{font-size:19px}}
       @media(max-width:480px){.am-grid{grid-template-columns:1fr}.am-row{align-items:flex-start;flex-direction:column;gap:7px}}
     `
+
+    function ensureStyle() {
+      if (typeof document === 'undefined' || !document.head) return
+      const id = 'agent-memory-panel-style'
+      let style = document.getElementById(id)
+      if (!style) {
+        style = document.createElement('style')
+        style.id = id
+        document.head.appendChild(style)
+      }
+      style.textContent = CSS
+    }
 
     async function post(method, payload) {
       const response = await fetch(`/agent-memory/rpc/${method}`, {
@@ -330,9 +342,12 @@ window.__ModuleLoader__.load({
           h('pre', { className: 'am-pre' }, '1. 在“设置”里确认 mem 路径和 store。\n2. 在“召回”里开启自动注入。\n3. 新开一轮对话，插件会在用户消息前注入相关记忆。\n4. “概览 → 整理”可手动 drain 3 个任务。')))
     }
 
-    function SidePanelEntry() {
+    function SidePanelEntry(props) {
+      const requested = Number(props?.size)
+      const edge = Number.isFinite(requested) && requested > 0 ? requested : 17
       return h('svg', {
-        className: 'am-side-icon', viewBox: '0 0 24 24', fill: 'none',
+        className: 'am-side-icon', width: edge, height: edge,
+        viewBox: '0 0 24 24', fill: 'none',
         stroke: 'currentColor', strokeWidth: '1.8', strokeLinecap: 'round',
         strokeLinejoin: 'round', 'aria-hidden': 'true',
       },
@@ -468,14 +483,7 @@ window.__ModuleLoader__.load({
       }, [call, flash])
 
       useEffect(() => {
-        const id = 'agent-memory-panel-style'
-        let style = document.getElementById(id)
-        if (!style) {
-          style = document.createElement('style')
-          style.id = id
-          document.head.appendChild(style)
-        }
-        style.textContent = CSS
+        ensureStyle()
       }, [])
 
       useEffect(() => {
@@ -652,6 +660,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        ensureStyle()
         const rpc = (method, payload) => post(method, payload)
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
