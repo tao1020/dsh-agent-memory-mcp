@@ -14,18 +14,27 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 | 功能 | 说明 |
 |---|---|
 | 自动召回 | 只在新用户消息的 step 注入；最多 3 条 / 1200 字符；1.5 秒超时；失败静默放行；event 类记忆降权、其余带相对时间 |
-| 去重 | 同一 agent 内按记忆名抑制 15 分钟；子智能体默认跳过 |
+| 去重 | 按会话、库、名称和内容版本去重，默认 15 分钟；子智能体默认跳过 |
 | 可视化入口 | 左侧栏“记忆”直接打开完整面板；同一面板也挂在“设置 → 记忆” |
 | 设置面板 | 开关、预算、超时、store/命令路径、文档地址 |
 | 状态面板 | 索引大小、待确认建议、活跃写入任务、MEMORY.md、连接状态 |
-| 记忆体检 | 直接读 `mem proposals`/`inspect`/`dream-status`：提案按类型分组、失效记忆数、Dream 状态；提案命令约 8 秒，按需加载，不进 20 秒轮询 |
+| 记忆体检 | 快速查看索引、同名文件和 Dream 状态。点击“计算提案”才扫描提案，不参与定时刷新 |
 | 手动操作 | 测试召回、测试连接、整理会话（只处理蒸馏任务） |
-| 独立模型 API | 插件自己直连 OpenAI 兼容端点，不经过 DSH provider；必须在设置里填至少一个 Key |
-| 多 Key 轮换 | 按列表顺序轮换；401/403/429/5xx 自动切下一个 Key；全部失败才报错 |
+| 整理模型 | 在下拉框中选择 DSH 已接入的模型，或使用自定义 OpenAI 兼容 API |
+| 多 Key 轮换 | 仅用于自定义 API。遇到 401、403、429 或 5xx 时，自动尝试下一个 Key |
 | 模型桥 | Host 在本机同端口提供 OpenAI 兼容 `/agent-memory/v1/chat/completions`；reasoner 优先走桥，桥失败直接报错；只有桥文件缺失才回退免费 OpenCode |
 | API Key 安全 | 多个 Key 只存本机 `~/.dsh/agent-memory/secrets.json`（0600），页面只显示脱敏值 |
 
-状态面板里的“待确认建议”来自 `.state/pending`，不是 kernel 的提案队列；“写入队列”只统计活跃的 write-job，`succeeded`/`cancelled` 是保留的历史记录，不会自动消失。真实的 `mem proposals` 积压（合并/取代/摘要复核）在“体检”标签页，点开才加载。
+“待确认建议”来自 `.state/pending`，与“体检”中的合并、取代、摘要复核提案不同。“写入队列”只统计活跃任务。已完成和已取消的任务作为历史记录保留，不必重复整理。
+
+## 从 0.5.x 升级
+
+继续使用原来的 `mem`、`mem-mcp` 和记忆库。升级本插件无需迁移、重建索引、重新导入或整理会话。建议先在写入暂停时完整备份记忆库（包括隐藏目录），另行妥善保管本机配置。切换版本后完全退出并重开 DSH，先核对“设置”中的库路径，再用“测试召回”查一条熟悉的记忆。需要回退时，切回原插件版本并重启，不要用备份覆盖可能已有新写入的库。
+
+- **自动召回**：提取当前用户问题，跳过简单确认、围栏代码和常见凭据。追问可引用同一会话、同一库内最近 15 分钟的主题词（最多 12 个），不保存聊天记录。优先展示标题或摘要与提问匹配的记忆，去掉重复内容。概览中的计数从本次插件启动起累计。
+- **隐私**：查询命中后，内核可能把查询写入访问记录，包括面板测试。过滤规则不保证识别所有秘密，请勿输入密钥或敏感正文。测试模型和整理可能请求已配置的模型服务。
+- **体检**：只读索引统计可能落后于文件。索引按名称计数，多个文件同名不等于内容相同。面板只报告多出的文件数，不自动删除、合并或重命名。提案计算最长等待 90 秒，失败不影响其他统计。
+- **配置保护**：损坏的设置或密钥文件不会被覆盖。插件暂停自动召回，修复文件后重启。保存冲突时先刷新；如异常退出留下 `.write.lock`，先确认所有相关 DSH 进程已退出，再检查锁文件。整理前，服务端会核对面板显示的目标和所选 DSH 模型。
 
 ## 组成
 
@@ -35,8 +44,10 @@ DSH（DeepSeek Harness）的本地长期记忆 bundle：**每轮自动召回注�
 | `lib/recall.js` | CLI 调用、查询截断、结果过滤、预算、去重、失败放行 |
 | `lib/settings.js` | 默认值、路径检测、设置/secret 持久化、状态统计 |
 | `lib/rpc.js` | `/agent-memory/rpc/*`：状态、设置、测试、体检、召回、整理 |
+| `lib/query.js` | 用户消息筛选、常见凭据过滤、指代补全和中英文关键词提取 |
 | `lib/model-client.js` | 独立 OpenAI 兼容客户端；多 Key 轮换、超时、错误分类；不读 DSH 凭据 |
-| `lib/bridge.js` | loopback-only OpenAI 兼容桥；调用上面的独立客户端；`bridge.json`（0600） |
+| `lib/dsh-model.js` | 读取 DSH 模型目录，调用指定服务商和模型 |
+| `lib/bridge.js` | 本机 OpenAI 兼容桥，调用已保存的模型；`bridge.json`（0600） |
 | `client.js` | Client bundle：`settings.section` + `sidebar.panellist` + `main`，纯 React + 主题变量 |
 | `cordis.patch.yml` | MCP 行 + Host 行；本机默认路径 |
 | Python kernel | `mem` / `mem-mcp`；不在本仓库内 |
@@ -76,7 +87,7 @@ Host 插件改动需要**完全重启 DSH**（不是刷新页面）。重启后�
 | `enabled` | `true` | 自动召回总开关 |
 | `command` | 自动检测 | `mem` 绝对路径；检测顺序见 `lib/settings.js` |
 | `store` | 自动检测 | 设置 `AGENT_MEMORY_STORE` |
-| `timeoutMs` | `1500` | 单次召回超时，失败静默跳过 |
+| `timeoutMs` | `1500` | 自动召回最多 1500 毫秒，测试召回最多 10000 毫秒 |
 | `limit` | `5` | 向 CLI 请求的候选数 |
 | `maxItems` | `3` | 最多注入条数（1–5） |
 | `maxChars` | `1200` | 整条注入消息预算（200–4000） |
@@ -84,32 +95,34 @@ Host 插件改动需要**完全重启 DSH**（不是刷新页面）。重启后�
 | `minScore` | `1` | 低于分数的候选丢弃 |
 | `dedupeTtlMs` | `900000` | 同一 agent 去重窗口；`0` 关闭 |
 | `skipSubagents` | `true` | 子智能体不注入 |
-| `deprioritizeEvents` | `true` | event 类记忆排在规则/事实之后，避免流水账挤掉结论 |
+| `deprioritizeEvents` | `true` | 关键词匹配程度相同时，优先展示非 event 记忆 |
 | `relativeTime` | `true` | 注入时给非 event 记忆标相对时间 |
-| `tailMessages` | `8` | 查询只取会话末尾 N 条 |
-| `modelBaseUrl` | OpenCode Go chat-completions | 独立模型端点；默认 `https://opencode.ai/inference/go/openai/v1` |
+| `tailMessages` | `8` | 宿主传来多条消息时，追问最多回看本步末尾 N 条，不扫描会话日志 |
+| `dshRoute` | `null` | 选中 DSH 模型后保存 `provider` 和 `model`。`null` 表示自定义 API |
+| `modelBaseUrl` | OpenCode Go chat-completions | 自定义 API 地址；默认 `https://opencode.ai/inference/go/openai/v1` |
 | `modelModel` | `deepseek-v4.1-flash` | 发送给端点的模型名 |
 | `docsUrl` | 本仓库 README | 设置页“打开文档” |
 
 ## 模型
 
-- **完全独立**：`lib/model-client.js` 直接 `POST <modelBaseUrl>/chat/completions`，带 `Authorization: Bearer <key>` 和随机 `x-opencode-session`；不经过 `ctx.llm`，也不读取 `dsh-opencode-go` 的凭据。
-- **必须填 Key**：至少一个 Key 才能测试模型或蒸馏。Key 按列表顺序轮换；401/403/408/409/425/429/5xx/网络错误会自动尝试下一个，400 等请求错误不会浪费其他 Key。
-- **默认端点**：OpenCode Go 的 `https://opencode.ai/inference/go/openai/v1`；模型默认 `deepseek-v4.1-flash`。填完整的 `/chat/completions` 地址也会自动去掉后缀。
-- **桥接**：Host 在同一个 DSH web 端口注册 `/agent-memory/v1/chat/completions`，只接受 loopback + 随机 token；token 写在 `~/.dsh/agent-memory/bridge.json`（0600）。桥用独立客户端，因此 `mem` 的蒸馏也走用户填的 Key。
-- `mem` 的 `executor.model = "opencode-go/deepseek-v4.1-flash"` 只作为模型名使用；桥会去掉 `opencode-go/` 前缀，实际请求 `deepseek-v4.1-flash`。
+打开“记忆 → 模型”，选择模型，点击“保存模型设置”，再点“测试模型”。测试只发送一条要求回复 OK 的短消息，不整理真实会话。切换整理模型不会修改聊天或标题模型。
+
+- **DSH 模型**：下拉框与标题模型共用目录。已接入的 Codex、DeepSeek 等按服务商分组。插件沿用 DSH 登录，不读取服务商凭据。缺少模型时，检查 DSH 登录并点击“刷新模型”。模型失效时，插件会报错，不会自动改用其他服务。
+- **自定义 API**：升级后保留原来的地址、模型和密钥。选择“自定义 API”可以切回。仅这种方式需要在插件中添加 Key。直连默认使用 OpenCode Go，按顺序轮换 Key。更换地址时，只有确认新地址可信，才可勾选复用密钥。
+- **生效范围**：通过本机桥整理时，所选服务会收到会话材料。外部内核另配端点、绕过桥时不受这个选择控制。测试模型成功不代表外部整理进程已连接到桥。
+- **桥接**：Host 在 DSH 的 Web 端口注册 `/agent-memory/v1/chat/completions`，只接受本机请求并校验随机令牌。令牌写入 `~/.dsh/agent-memory/bridge.json`（0600）。请求体中的模型名不能覆盖已保存的选择。
 - **边界**：Python worker 仍向 `127.0.0.1:8777` 的 reasoner 发请求；reasoner 先读 `bridge.json` 走桥。桥存在但失败时直接返回错误，不再偷偷用免费 OpenCode；只有 `bridge.json` 不存在（插件未加载/禁用）才回退免费 CLI。桥不支持 `stream:true`；`mem` 的 text 模式不使用 streaming。
 
 ### 可选依赖
 
 | 依赖 | 是否必需 | 没有它时 |
 | --- | --- | --- |
-| `dsh-opencode-go` | 否 | 本插件完全不需要它；模型只走自己的 Key |
+| `dsh-opencode-go` | 否 | 可以选择其他 DSH 模型，或继续使用自定义 API |
 | `opencode` CLI | 否 | reasoner 不启用免费兜底；桥和独立 Key 仍可用 |
 | Python `mem` / `mem-mcp` | 是 | 没有本地记忆内核，插件只能显示空面板 |
 | 本地 store | 是 | 首次启动可创建空 store，但需要 `mem` 初始化 |
 
-本插件不把 `dsh-opencode-go` 写进依赖，也不读它的 key。模型桥只调用 `lib/model-client.js`，由用户填写的 Key 直接访问配置的 OpenAI 兼容端点。
+DSH 模型选择需要宿主提供 `modelController.catalog()` 和 `llm.prepareCall()`。旧宿主缺少这些接口时，仍可使用自定义 API。
 
 ## 行为边界
 

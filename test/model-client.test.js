@@ -16,6 +16,79 @@ function keys(...values) {
   return values.map((value, index) => ({ id: `key-${index}`, label: `Key ${index}`, key: value }))
 }
 
+const prompt = { messages: [{ role: 'user', content: 'hi' }] }
+
+test('a stalled response body times out and the next key can finish', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const reading = Promise.withResolvers()
+  const stalled = Promise.withResolvers()
+  const calls = []
+  const client = createModelClient({
+    keys: keys('first', 'second'),
+    timeoutMs: 50,
+    fetchImpl: async (_, { signal }) => {
+      calls.push(signal)
+      if (calls.length > 1) return response(200, { choices: [{ message: { content: 'second' } }] })
+      return { ok: true, text() { reading.resolve(); return stalled.promise } }
+    },
+  })
+  const result = client.complete(prompt)
+  await reading.promise
+  t.mock.timers.tick(50)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls[0].aborted, true)
+  assert.equal(calls.length, 2)
+  assert.equal((await result).text, 'second')
+})
+
+test('model errors never relay provider text, credentials, or raw transport errors', async () => {
+  const privateText = 'private-prompt Bearer fake-secret'
+  const client = createModelClient({
+    keys: [{ key: 'fake-secret', label: 'label: fake-secret' }, { key: 'backup' }],
+    fetchImpl: async (_, { headers }) => {
+      if (headers.authorization === 'Bearer backup') throw new Error(privateText)
+      return response(503, { error: { type: privateText, message: privateText } })
+    },
+  })
+  await assert.rejects(client.complete(prompt), (error) => {
+    assert.equal(error.code, 'all_keys_failed')
+    assert.match(error.message, /HTTP 503/)
+    assert.doesNotMatch(`${error.message} ${JSON.stringify(error)}`, /private-prompt|fake-secret/)
+    return true
+  })
+  const invalid = createModelClient({
+    keys: keys('fake-secret', 'backup'),
+    fetchImpl: async () => response(400, { error: { type: privateText, message: privateText } }),
+  })
+  await assert.rejects(invalid.complete(prompt), (error) => {
+    assert.equal(error.status, 400)
+    assert.doesNotMatch(`${error.message} ${error.code}`, /private-prompt|fake-secret/)
+    return true
+  })
+})
+
+test('concurrent calls reserve starting keys before awaiting and cancellation stops retries', async () => {
+  const controller = new AbortController()
+  const seen = []
+  const client = createModelClient({
+    keys: keys('first', 'second'),
+    fetchImpl: async (_, { headers, signal }) => {
+      seen.push(headers.authorization)
+      if (seen.length === 1) {
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('private'))))
+      }
+      return response(200, { choices: [{ message: { content: 'ok' } }] })
+    },
+  })
+  await assert.rejects(client.complete({ ...prompt, signal: AbortSignal.abort() }), { code: 'aborted' })
+  const first = client.complete({ ...prompt, signal: controller.signal })
+  const second = client.complete(prompt)
+  controller.abort(new Error('private'))
+  await assert.rejects(first, { name: 'AbortError', code: 'aborted' })
+  assert.equal((await second).attempts, 1)
+  assert.deepEqual(seen, ['Bearer first', 'Bearer second'])
+})
+
 test('normalizeBaseUrl strips a pasted chat/completions suffix', () => {
   assert.equal(
     normalizeBaseUrl('https://opencode.ai/inference/go/openai/v1/chat/completions'),
@@ -50,6 +123,19 @@ test('model client sends the selected key and OpenCode session header', async ()
   assert.equal(calls[0].init.headers.authorization, 'Bearer sk-a')
   assert.match(calls[0].init.headers['x-opencode-session'], /^[0-9a-f-]{36}$/)
   assert.equal(JSON.parse(calls[0].init.body).model, 'deepseek-v4.1-flash')
+})
+
+test('refuse oversized streams and disallow following redirects with memory content', async () => {
+  let cancelled = false
+  const client = createModelClient({ keys: keys('example'), fetchImpl: async (_, init) => {
+    assert.equal(init.redirect, 'error')
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(4 * 1024 * 1024 + 1)) },
+      cancel() { cancelled = true },
+    }))
+  } })
+  await assert.rejects(client.complete(prompt), /过大/)
+  assert.equal(cancelled, true)
 })
 
 test('model client rotates to the next key on 401 and 429', async () => {

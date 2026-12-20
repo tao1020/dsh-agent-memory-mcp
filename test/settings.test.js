@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import fs, { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { apply } from '../index.js'
 import {
   DEFAULT_SETTINGS,
   addOpenCodeKey,
@@ -13,8 +15,117 @@ import {
   normalizeSettings,
   publicSettings,
   removeOpenCodeKey,
+  saveKeys,
   saveSettings,
 } from '../lib/settings.js'
+
+async function fixture(t) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-settings-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(async () => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+  })
+  const dir = path.join(home, 'agent-memory')
+  await mkdir(dir)
+  return { home, dir, settings: path.join(dir, 'settings.json'), secrets: path.join(dir, 'secrets.json') }
+}
+
+test('only missing files default: corrupt files survive direct saves and key mutations without leaking JSON', async (t) => {
+  const { settings, secrets } = await fixture(t)
+  const initial = await loadSettings()
+  assert.deepEqual(initial.keys, [])
+  const invalid = 'not-json-sk-private-example'
+  const safeError = (error) => !error.message.includes('private-example') && /settings\.json|secrets\.json/.test(error.message)
+  for (const raw of [invalid, '', 'null', '[]', '42', '{"store":{}}', '{"enabled":"false"}', '{"opencodeKey":"sk-misplaced"}']) {
+    await writeFile(settings, raw)
+    await assert.rejects(saveSettings(initial.settings), safeError)
+    await assert.rejects(loadSettings(), safeError)
+    assert.equal(await readFile(settings, 'utf8'), raw)
+  }
+  for (const raw of [
+    invalid, '[]', '{"keys":{}}', '{"keys":[{"key":"valid-key"},{}]}', '{"version":2,"keys":[]}',
+    '{"opencodeKey":"sk-previous","keys":[{"key":"sk-different"}]}',
+    '{"keys":[{"id":"same","key":"first-key"},{"id":"same","key":"second-key"}]}',
+  ]) {
+    await writeFile(secrets, raw)
+    await assert.rejects(addOpenCodeKey('sk-new-example'), safeError)
+    await assert.rejects(saveKeys([]), safeError)
+    await assert.rejects(loadKeys(), safeError)
+    assert.equal(await readFile(secrets, 'utf8'), raw)
+  }
+})
+
+test('a broken explicit target cannot fall back to another store or model service', async t => {
+  const { settings } = await fixture(t)
+  for (const entry of [{ store: ' ' }, { command: ' ' }, { modelBaseUrl: 'bad-url' }, { modelBaseUrl: 'https://user:pw@example.org' }]) {
+    await writeFile(settings, JSON.stringify(entry))
+    await assert.rejects(loadSettings(), { code: 'INVALID_CONFIG' })
+  }
+})
+
+test('concurrent direct key mutations never report success while losing an addition', async t => {
+  await fixture(t)
+  const tasks = await Promise.allSettled(Array.from({ length: 5 }, (_, i) => addOpenCodeKey(`dummy-key-${i}`)))
+  const saved = tasks.filter(task => task.status === 'fulfilled')
+  assert.ok(saved.length > 0)
+  assert.equal((await loadKeys()).length, saved.length)
+  for (const task of tasks) if (task.status === 'rejected') assert.equal(task.reason.status, 409)
+})
+
+test('corrupt startup config cannot select a default store or block DSH startup', async t => {
+  const { settings } = await fixture(t)
+  await writeFile(settings, 'private malformed settings')
+  const warnings = []
+  const ctx = { on() { assert.fail('must not start automatic recall') }, logger: { warn(text) { warnings.push(text) } } }
+  await apply(ctx)
+  assert.ok(warnings.length)
+  assert.doesNotMatch(warnings.join(''), /private malformed/)
+  assert.equal(await readFile(settings, 'utf8'), 'private malformed settings')
+})
+
+test('legacy settings and single key stay usable without rewriting on read', async (t) => {
+  const { home, settings, secrets } = await fixture(t)
+  const old = { store: path.join(home, 'original'), enabled: false, dedupeTtlMs: 0, modelProvider: 'legacy', modelModel: 'custom' }
+  const secret = JSON.stringify({ opencodeKey: 'sk-legacy-example' })
+  await writeFile(settings, JSON.stringify(old))
+  await writeFile(secrets, secret)
+  const first = await loadSettings({ store: path.join(home, 'different') })
+  const visible = publicSettings(first.settings, first.keys)
+  assert.equal(visible.keyCount, 1)
+  assert.equal(visible.modelProvider, undefined)
+  assert.equal(JSON.stringify(visible).includes('sk-legacy-example'), false)
+  assert.equal(await readFile(secrets, 'utf8'), secret)
+  assert.equal(await readFile(settings, 'utf8'), JSON.stringify(old))
+  assert.deepEqual(await removeOpenCodeKey(visible.keys[0].id), [])
+  await saveSettings({ maxItems: 2, keys: first.keys, extraSecret: 'sk-legacy-example' })
+  const updated = JSON.parse(await readFile(settings, 'utf8'))
+  assert.deepEqual(updated, { ...old, maxItems: 2 })
+  assert.deepEqual((await loadSettings()).keys, [])
+})
+
+test('atomic saves secure existing directories, keep the previous file on failure and do not replace links', async (t) => {
+  const { dir, secrets, settings } = await fixture(t)
+  await chmod(dir, 0o755)
+  await addOpenCodeKey('sk-previous-value')
+  const before = await readFile(secrets, 'utf8')
+  const rename = t.mock.method(fs, 'rename', async () => { throw new Error('mock rename failure') })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(addOpenCodeKey('sk-another-value'), /mock rename failure/)
+  } finally {
+    rename.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(await readFile(secrets, 'utf8'), before)
+  assert.deepEqual(await readdir(dir), ['secrets.json'])
+  assert.equal((await stat(dir)).mode & 0o777, 0o700)
+  await symlink('missing-target', settings)
+  await assert.rejects(saveSettings({ enabled: true }), /settings\.json/)
+  assert.ok((await lstat(settings)).isSymbolicLink())
+})
 
 test('settings round-trip keeps keys out of settings.json and the public payload', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-settings-'))
@@ -95,6 +206,43 @@ test('status separates proposals from active and historical write jobs', async (
     assert.equal(status.jobs.cancelled, 1)
   } finally {
     await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('status reuses unchanged job states, notices replacements and does not follow links', async (t) => {
+  const { home: store } = await fixture(t)
+  const jobs = path.join(store, '.state/write-jobs')
+  const config = { store, command: '/bin/true' }
+  await mkdir(jobs, { recursive: true })
+  const job = path.join(jobs, 'job.json')
+  await writeFile(job, '{"state":"running"}')
+  await writeFile(path.join(jobs, 'unknown.json'), '{"state":"future"}')
+  await writeFile(path.join(jobs, 'bad.json'), 'not json')
+  await symlink(job, path.join(jobs, 'link'))
+  const reads = t.mock.method(fs, 'readFile')
+  const lists = t.mock.method(fs, 'readdir')
+  syncBuiltinESMExports()
+  try {
+    const first = await buildStatus(config)
+    assert.equal(first.jobs.files, 3)
+    assert.equal(first.jobs.active, 2)
+    assert.equal(first.jobs.other, 1)
+    assert.equal(first.jobs.bytes, 19 + 18 + 8)
+    assert.deepEqual((await buildStatus(config)).jobs, first.jobs)
+    assert.equal(lists.mock.calls.filter(({ arguments: [dir] }) => dir === jobs).length, 2)
+    const jobReads = () => reads.mock.calls.filter(({ arguments: [file] }) => file === job).length
+    assert.equal(jobReads(), 1)
+    const replacement = path.join(store, 'replacement')
+    await writeFile(replacement, '{"state":"failed" }')
+    await fs.rename(replacement, job)
+    const updated = await buildStatus(config)
+    assert.equal(updated.jobs.failed, 1)
+    assert.equal(updated.jobs.active, 1)
+    assert.equal(jobReads(), 2)
+  } finally {
+    reads.mock.restore()
+    lists.mock.restore()
+    syncBuiltinESMExports()
   }
 })
 

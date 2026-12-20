@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { registerRpc } from '../lib/rpc.js'
 import { normalizeSettings } from '../lib/settings.js'
@@ -43,19 +44,18 @@ function fakeCtx(onHandler) {
 }
 
 /**
- * Write a stand-in `mem` executable that answers the three health commands with
- * fixed JSON. Passing proposalsError makes that one command exit non-zero.
+ * Use a real SQLite snapshot and reject any attempt to run the mutating inspect.
  */
 async function fakeMemScript(home, { proposalsError = false } = {}) {
   const dir = path.join(home, 'fake-mem')
   await mkdir(dir, { recursive: true })
-  await writeFile(path.join(dir, 'inspect.json'), JSON.stringify({
-    total: 1992,
-    active: 1992,
-    invalid: 168,
-    dangling_links: [],
-    unreadable: [],
-  }))
+  const index = path.join(home, 'store', '.index')
+  await mkdir(index, { recursive: true })
+  const db = new DatabaseSync(path.join(index, 'index.db'))
+  db.exec(`CREATE TABLE records(name TEXT PRIMARY KEY, invalid_at TEXT);
+    INSERT INTO records VALUES ('a',NULL), ('b',NULL), ('old','2020-01-01');
+    CREATE TABLE files(name TEXT); INSERT INTO files VALUES ('a'),('a'),('b'),('old');`)
+  db.close()
   await writeFile(path.join(dir, 'proposals.json'), JSON.stringify({
     proposals: [
       { id: 'p1', kind: 'supersede', reason: 'abstracts overlap above the proposal threshold', targets: ['a', 'b'], evidence: 'similarity=0.75' },
@@ -77,7 +77,7 @@ async function fakeMemScript(home, { proposalsError = false } = {}) {
   const script = path.join(dir, 'mem')
   await writeFile(script, `#!/bin/sh
 case "$1" in
-  inspect) cat "${dir}/inspect.json" ;;
+  --help) echo 'mem' ;;
 ${proposalsCase}
   dream-status) cat "${dir}/dream.json" ;;
   *) echo "unexpected command: $1" >&2; exit 3 ;;
@@ -215,6 +215,19 @@ test('RPC test-model surfaces model failures', async () => {
   }
 })
 
+test('quick health skips proposal generation even when proposals would fail', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-quick-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const command = await fakeMemScript(home, { proposalsError: true })
+  await withHandler(normalizeSettings({ command, store: path.join(home, 'store') }), async handler => {
+    const { value } = await request(handler, 'health', { quick: true })
+    assert.equal(value.inspect.duplicates, 1)
+    assert.equal(value.proposals, null)
+    assert.equal(value.quick, true)
+    assert.deepEqual(value.errors, [])
+  })
+})
+
 test('RPC health aggregates inspect, proposals and dream status', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-health-'))
   try {
@@ -238,7 +251,7 @@ test('RPC health aggregates inspect, proposals and dream status', async () => {
       targets: ['a', 'b'],
       evidence: 'similarity=0.75',
     })
-    assert.deepEqual(value.inspect, { total: 1992, active: 1992, invalid: 168, dangling: 0, unreadable: 0 })
+    assert.deepEqual(value.inspect, { total: 3, active: 2, invalid: 1, duplicates: 1, files: 4, dangling: null, unreadable: null })
     assert.deepEqual(value.dream, {
       status: 'idle',
       sessionsSince: 38,
@@ -268,12 +281,13 @@ test('RPC health keeps partial data when one command fails', async () => {
     const value = JSON.parse(res.state.body).value
 
     assert.equal(value.proposals, null)
-    assert.equal(value.inspect.total, 1992)
-    assert.equal(value.inspect.invalid, 168)
+    assert.equal(value.inspect.total, 3)
+    assert.equal(value.inspect.invalid, 1)
     assert.equal(value.dream.status, 'idle')
     assert.equal(value.errors.length, 1)
     assert.equal(value.errors[0].cmd, 'proposals')
-    assert.match(value.errors[0].message, /proposals exploded/)
+    assert.match(value.errors[0].message, /退出码 2/)
+    assert.doesNotMatch(value.errors[0].message, /proposals exploded/)
   } finally {
     await rm(home, { recursive: true, force: true })
   }
@@ -291,9 +305,121 @@ test('RPC test-connection returns inspect counts', async () => {
     await handler(fakeRequest({}, { url: '/agent-memory/rpc/test-connection' }), res)
     assert.equal(res.state.status, 200)
     const value = JSON.parse(res.state.body).value
-    assert.deepEqual(value.summary, { total: 1992, active: 1992, invalid: 168 })
+    assert.deepEqual(value.summary, { total: 3, active: 2, invalid: 1 })
   } finally {
     await rm(home, { recursive: true, force: true })
+  }
+})
+
+async function request(handler, method, payload = {}) {
+  const res = fakeResponse()
+  await handler(fakeRequest(payload, { url: `/agent-memory/rpc/${method}` }), res)
+  return { status: res.state.status, ...JSON.parse(res.state.body) }
+}
+
+test('concurrent partial edits and key additions survive, including after a rejected update', async () => {
+  const settings = normalizeSettings({ command: '/bin/true', store: '/tmp/no-store' })
+  await withHandler(settings, async handler => {
+    const updates = await Promise.all([
+      request(handler, 'settings-set', { settings: { maxChars: 765 } }),
+      request(handler, 'settings-set', { settings: { maxItems: 1 } }),
+      request(handler, 'key-add', { key: 'dummy-key-01' }),
+      request(handler, 'key-add', { key: 'dummy-key-01' }),
+      request(handler, 'key-add', { key: 'dummy-key-02' }),
+    ])
+    assert.equal(updates.filter(r => r.ok).length, 4)
+    const { value } = await request(handler, 'settings-get')
+    assert.equal(value.settings.maxChars, 765)
+    assert.equal(value.settings.maxItems, 1)
+    assert.equal(value.settings.keyCount, 2)
+  })
+})
+
+test('manual distill needs keys, malformed command output is not a successful test', async () => {
+  await withHandler(normalizeSettings({ command: '/bin/true' }), async handler => {
+    assert.equal((await request(handler, 'distill')).status, 400)
+    assert.equal((await request(handler, 'test-connection')).ok, false)
+    assert.equal((await request(handler, 'recall', { query: 'hello' })).ok, false)
+    assert.equal((await request(handler, 'recall')).status, 400)
+  })
+})
+
+test('RPC does not forward child stderr, argv or query in recall errors and logs', async () => {
+  let handler
+  const ctx = fakeCtx(fn => { handler = fn })
+  const logs = []
+  ctx.logger.warn = line => logs.push(line)
+  registerRpc(ctx, { settings: normalizeSettings({ command: '/bin/false' }), keys: [] })
+  const error = await request(handler, 'recall', { query: 'private-subject' })
+  assert.equal(error.ok, false)
+  assert.doesNotMatch(JSON.stringify([logs, error]), /private-subject/)
+})
+
+test('RPC rejects a remote peer and a protocol mismatch even with a local Host header', async () => {
+  await withHandler(normalizeSettings(), async handler => {
+    for (const props of [{ socket: { remoteAddress: '192.0.2.1' } }, { headers: { host: '127.0.0.1:63316', origin: 'https://127.0.0.1:63316' } }]) {
+      const res = fakeResponse()
+      await handler(Object.assign(fakeRequest({}), props), res)
+      assert.equal(res.state.status, 403)
+    }
+  })
+})
+
+test('a custom endpoint change requires confirmation before reusing keys', async () => {
+  const settings = normalizeSettings({ modelBaseUrl: 'https://a.test' })
+  await withHandler(settings, async handler => {
+    assert.equal((await request(handler, 'key-add', { key: 'dummy-key-01' })).ok, true)
+    const change = { settings: { modelBaseUrl: 'https://b.test' } }
+    assert.equal((await request(handler, 'settings-set', change)).status, 409)
+    assert.equal((await request(handler, 'settings-set', { ...change, confirmKeyReuse: 'https://b.test' })).ok, true)
+    const stale = { expectedRoute: { baseUrl: 'https://a.test', model: settings.modelModel } }
+    assert.equal((await request(handler, 'test-model', stale)).status, 409)
+    assert.equal((await request(handler, 'distill', stale)).status, 409)
+  })
+})
+
+test('shutdown interrupts a pending distill preflight before starting the worker', async () => {
+  const dshRoute = { provider: 'offline', model: 'local' }
+  const settings = normalizeSettings({ dshRoute, command: '/bin/false' })
+  const started = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  let handler, checkedBridge = false
+  const dispose = registerRpc(fakeCtx(fn => { handler = fn }), {
+    settings, keys: [], ownsBridge() { checkedBridge = true; return true },
+    getLlm: () => ({ prepareCall() {}, listModels() { started.resolve(); return gate.promise } }),
+  })
+  const task = request(handler, 'distill', { expectedRoute: dshRoute, expectedStore: settings.store, expectedCommand: settings.command })
+  await started.promise
+  await dispose()
+  gate.resolve([{ id: 'local' }])
+  assert.equal((await task).ok, false)
+  assert.equal(checkedBridge, false)
+})
+
+test('an active distill prevents switching targets, adding keys and double submits', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'am-distill-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const command = path.join(dir, 'mem')
+  await writeFile(command, `#!/bin/sh\n[ "$1" = distill ] || exit 1\nsleep 0.2\necho '{"drained":[{}]}'\n`, { mode: 0o700 })
+  const settings = normalizeSettings({ command, store: dir })
+  let handler
+  registerRpc(fakeCtx(fn => { handler = fn }), { settings, keys: [{ key: 'dummy-key' }] })
+  const payload = { expectedStore: dir, expectedCommand: command }
+  const first = request(handler, 'distill', payload)
+  await new Promise(setImmediate)
+  assert.equal((await request(handler, 'distill', payload)).status, 409)
+  assert.equal((await request(handler, 'settings-set', { settings: { store: '/different' } })).status, 409)
+  assert.equal((await request(handler, 'key-add', { key: 'dummy-key' })).status, 409)
+  assert.equal((await first).value.count, 1)
+  assert.equal(settings.store, dir)
+})
+
+test('distill rejects a stale or missing displayed store before executing anything', async () => {
+  let handler
+  const settings = normalizeSettings({ store: '/new', command: '/bin/false' })
+  registerRpc(fakeCtx(fn => { handler = fn }), { settings, keys: [{ key: 'dummy-key' }] })
+  for (const payload of [{}, { expectedStore: '/old', expectedCommand: settings.command }, { expectedStore: settings.store, expectedCommand: '/old' }]) {
+    assert.equal((await request(handler, 'distill', payload)).status, 409)
   }
 })
 

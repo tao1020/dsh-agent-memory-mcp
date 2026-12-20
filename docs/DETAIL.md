@@ -14,12 +14,12 @@
 1. 先 `await next()`，不改变其他插件的顺序语义；
 2. 只在 `decision.kind === 'enter'` 且本步有新的 user 消息时工作；
 3. 跳过子智能体（`skipSubagents`）；
-4. 取会话末尾最多 8 条消息，截到 2000 字符，调用 `mem recall <query> --json --limit 5`；
-5. 过滤 `status !== active`、低分、重复、已注入的记录；`deprioritizeEvents` 打开时 event 类排到最后，组内保持 kernel 原序；
+4. 清理本步用户文本，长问题保留首尾，默认最多 2000 字符。调用 `mem recall --json --limit 5 -- <query>`；
+5. 优先展示名称或摘要匹配关键词的记忆。同分时按 `deprioritizeEvents` 降低事件优先级。跳过失效、低分、重复、已注入且未更新的记录；
 6. 最多 3 条，压进 1200 字符；预算不够时跳过当前候选继续找更短的，一条都放不下才回退到截断版；`relativeTime` 打开时非 event 记忆带相对时间（`[fact · 3 天前]`），event 不加（abstract 本身已带日期）；生成一条 `<relevant-memories>` user 消息；
 7. 用 `{ ...decision, messages: [injection, ...decision.messages] }` 返回，保留 `startsRequestSeries`。
 
-去重是进程内 `Map`，按 agent + 记忆名记录，默认 15 分钟。召回失败、超时、空结果、CLI 不存在都返回原 decision。
+追问只在同一会话和记忆库内复用近期主题词。按库和会话记录已注入的记忆指纹，默认 15 分钟内不重复注入，内容更新后可以再次出现。召回失败、超时、空结果或 CLI 不存在时，聊天照常继续。命中查询可能进入本地内核的访问记录，请勿在查询中粘贴凭据。
 
 ## 设置页
 
@@ -32,29 +32,31 @@ Client 通过 `POST /agent-memory/rpc/<method>` 访问 Host：
 | `settings-set` | 保存设置；不接收 key |
 | `keys-list` | 列出脱敏 Key、数量、当前模型配置 |
 | `key-add` / `key-remove` | 追加/删除 Key；key 只进 `secrets.json` |
-| `test-connection` | `mem inspect --json`，返回 `total`/`active`/`invalid` |
-| `health` | 并行跑 `inspect`/`proposals`/`dream-status`，任一失败只丢该段并写进 `errors` |
-| `test-model` | 独立模型客户端最小请求（至少 1 个 Key） |
+| `test-connection` | `mem --help` 和只读 SQLite 统计，返回索引总数、有效数和失效数 |
+| `health` | 快速模式读取索引和 `dream-status`；点击“计算提案”才额外执行 `proposals`。失败只影响该项 |
+| `models` | 按需读取标题模型使用的 DSH 目录，只返回服务商与模型的 ID、名称和部分加载失败标记 |
+| `test-model` | 向已保存的模型发送固定测试文本。仅自定义 API 需要插件 Key |
 | `recall` | 直接跑一次 `mem recall` |
-| `distill` | `mem distill --drain --max 3 --json` |
+| `distill` | 需传入面板的 `expectedStore` 和 `expectedCommand`，匹配才执行 `mem distill --drain --max 3 --json`。返回处理的任务数，不是新增记忆数 |
 
 RPC 只允许 loopback Host 和同源 Origin；请求体上限 1MB；不额外开端口。
 
 ## 模型
 
-- 完全独立：`lib/model-client.js` 直接 `POST <modelBaseUrl>/chat/completions`，带 `Authorization: Bearer <key>` 和随机 `x-opencode-session`；不经过 `ctx.llm`，不读 DSH 凭据。
+- DSH 模型：打开模型页或点击“刷新模型”时，Host 查询 `modelController.catalog()`。设置只记录 `dshRoute` 中的服务商和模型 ID。测试与手动整理会核对 `expectedRoute`。插件用 `llm.prepareCall()` 调用所选模型，遇到错误、中断或缺失模型时停止，不会切换服务。只返回完整的正文。
+- 自定义 API：`dshRoute` 为空时，`lib/model-client.js` 直连用户配置的地址。以下地址和密钥只用于这种模式。
 - 默认端点：`https://opencode.ai/inference/go/openai/v1`；默认模型 `deepseek-v4.1-flash`。用户可在设置里改 Base URL/模型。
 - Key：最多 20 个，按列表顺序轮换；401/403/408/409/425/429/5xx/网络错误自动切下一个；400 等请求错误不轮换；没有 Key 时测试/蒸馏直接报错。
 - 桥：Host 在 `webServer` 注册 `/agent-memory/v1/chat/completions`，`auth:'anonymous'`，但 handler 自己只接受 loopback + `Authorization: Bearer <token>`；token 每次 apply 随机生成，写入 `~/.dsh/agent-memory/bridge.json`（0600）。
-- 模型名：去掉 `opencode-go/`、`dsh-opencode-go/`、`opencode/`、`dsh-opencode-free/` 前缀；请求体里的 `model` 只是名称。
+- 模型名：本机桥使用已保存的模型，不允许外部请求覆盖。绕过桥的外部进程不受此设置控制。
 - 请求：`messages` 里的 system/developer 合并为 `system`，其余文本合并成一条 user 消息；支持 `max_tokens`/`temperature`；`stream:true` 返回 400。
-- 响应：把独立客户端的 `choices[0].message.content` 和 `usage` 转成 OpenAI 结构；桥不返回 Key。
+- 响应：把所选模型的正文和用量转成 OpenAI 结构。桥不返回密钥。
 - reasoner：`~/.local/bin/dsh-mem-reasoner` 每次请求读 `bridge.json`；桥成功直接返回。桥存在但失败时返回 502，不再用免费 OpenCode；只有 `bridge.json` 不存在（插件未加载/禁用）才走免费 CLI。worker 的 `endpoint` 仍是 `http://127.0.0.1:8777/v1`。
 
-## OpenCode key
+## 自定义 API 密钥
 
 - 只存 `~/.dsh/agent-memory/secrets.json`，目录 0700、文件 0600。
-- 多 Key 存为 `keys:[{id,label,key,createdAt}]`；旧单 Key 会自动迁移。
+- 多 Key 存为 `keys:[{id,label,key,createdAt}]`；兼容旧单 Key，读取时不重写。
 - RPC 不返回 key，只返回 `id`/`label`/`masked`/`createdAt`。
 - Key 只用于插件直连，不写入 settings、日志、bridge 响应或聊天。
 
@@ -63,14 +65,14 @@ RPC 只允许 loopback Host 和同源 Origin；请求体上限 1MB；不额外�
 - 召回失败：静默放行，不阻塞用户 turn。
 - RPC 失败：返回 `{ok:false,error}`，设置页显示错误，不改 recall 行为。
 - `mem` 不存在：状态页显示“未找到”，自动召回跳过。
-- 模型测试失败：只影响测试按钮/蒸馏，不影响自动召回；错误会显示第几个 Key、HTTP 状态或网络错误。
+- 模型测试失败不影响自动召回。页面提示检查 DSH 登录或自定义 API 配置，不显示服务端响应正文。
 - 桥失败：reasoner 直接返回 502；只有桥文件不存在（插件未加载）才回退免费 CLI。
 - 桥 token 或 `bridge.json` 缺失：reasoner 跳过桥，直接免费 CLI。
 
 ## 验证
 
 ```bash
-node --check index.js client.js lib/*.js
+npm run check
 node --test
 ```
 
@@ -80,7 +82,7 @@ node --test
 2. 新开一轮与已有记忆相关的问题，会话出现 `<relevant-memories>`；
 3. 下一轮同一记忆不再出现；
 4. 问无关问题，确认不硬塞；
-5. 设置 → 模型 → 测试，确认 Base URL、模型、Key 与耗时。
+5. 在“记忆 → 模型”中选择 DSH 模型并保存，确认无需额外密钥即可测试。切回自定义 API 时，核对原地址和模型。
 6. 若要看桥：`ls -l ~/.dsh/agent-memory/bridge.json` 确认权限为 600，只读取其中的 `url` 字段；不要把 token 贴到聊天或日志。`curl` 该 URL 的 `/chat/completions` 应返回 401（无 token）或 200（带 token）。
 
 ## 归属

@@ -21,9 +21,10 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - `index.js`：Host 入口；`inject=['webServer']`，注册 `agent/pre-step`、`/agent-memory/rpc` 和 `/agent-memory/v1`。
 - `lib/recall.js`：CLI 调用、查询截断、结果过滤、预算、进程内去重、失败放行。
 - `lib/settings.js`：设置默认值/校验/持久化、路径检测、secret、状态统计。
-- `lib/rpc.js`：同源 JSON RPC；Host/Origin 校验；测试连接/模型/召回/整理；`health` 并行读 `inspect`/`proposals`/`dream-status`。
+- `lib/rpc.js`：同源 JSON RPC；Host/Origin 校验；测试连接/模型/召回/整理；`health` 只读索引和 `dream-status`，按需查询 `proposals`。
 - `lib/model-client.js`：独立 OpenAI 兼容客户端；多 Key 轮换、超时、错误分类；不读 DSH 凭据。
-- `lib/bridge.js`：loopback-only OpenAI 兼容桥；调用独立客户端；`bridge.json`（0600）保存 URL/token。
+- `lib/dsh-model.js`：按需读取 DSH 模型目录，调用已选模型。
+- `lib/bridge.js`：loopback-only OpenAI 兼容桥；调用已选客户端；`bridge.json`（0600）保存 URL/token。
 - `client.js`：Client bundle；注册 `settings.section`（id `agent-memory`，order 5）、`sidebar.panellist`（id `agent-memory`，order 7）和 `main`（key `agent-memory`）；三处共用 `Panel`，保证侧栏和设置都能打开；不 import `@deepseek-ai/dsh-client-ui-primitives`。
 - `cordis.patch.yml`：MCP 行 + Host 行；绝对路径是本机默认值。
 - `test/`：不依赖 DSH/Python 的单元测试。
@@ -37,14 +38,14 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - 不新增 session event type；不写会话日志；不启常驻进程；不扫 `~/.dsh/sessions`。
 - Client 只用主题变量 `--dsw-alias-*`；自绘 SVG/div；不要 import Harness client 包。
 - 设置页只通过 `/agent-memory/rpc/*` 读写；RPC 必须保留 Host/Origin 同源校验；secret 只能进 `secrets.json`（0600），不能进 settings、日志或响应。
-- 模型统一走 `lib/model-client.js` 直连用户配置的 OpenAI 兼容端点；不要 inject `llm`、不要读 `dsh-opencode-go` 的 key，也不要硬编码 provider 凭据。
-- 至少一个用户 Key 才能测试模型或蒸馏；多个 Key 按列表顺序轮换，401/403/408/409/425/429/5xx/网络错误自动切下一个，400 不轮换。
+- 用户选择 DSH 模型时，按需通过 `ctx.get('llm')` 调用指定服务商和模型。不要硬依赖 `llm`，不要读取、复制或硬编码服务商凭据。失败时不要切换服务。
+- 没有选择 DSH 模型的旧配置继续使用 `lib/model-client.js` 直连。仅直连需要用户 Key；多个 Key 按列表顺序轮换，401/403/408/409/425/429/5xx/网络错误自动切下一个，400 不轮换。
 - `dsh-opencode-go` 不是依赖，也不需要安装；没有它时本插件仍可用自己的 Key 工作。
 - 模型桥必须保持 loopback-only、`auth:'anonymous'` + 随机 token、1MB body 上限；`bridge.json` 0600，不能把 token 写日志或返回页面。
 - 桥只支持非流式 `chat/completions`；如需 streaming，先补 SSE 和取消/断连测试，不要直接把 `stream:true` 当成功。
 - 不复制 prime 的源码、prompt、注释、工具描述；只按行为规格独立实现。
 - 改预算/去重/查询/设置逻辑时，先加测试再改实现；`node --test` 必须全绿。
-- `health` 只读、必须容错：任一命令失败只丢该段并写进 `errors`，不能整条 RPC 报错；`mem proposals` 约 8 秒，禁止放进 20 秒自动刷新或 `agent/pre-step`。
+- `health` 只读、必须容错：任一命令失败只丢该段并写进 `errors`，不能整条 RPC 报错。不要调用会同步索引和重写摘要的 `mem inspect`。`mem proposals` 可能耗时几十秒，禁止放进快速体检、20 秒自动刷新或 `agent/pre-step`。
 - 召回新增布尔设置（`deprioritizeEvents`、`relativeTime`）默认 `true`，用 `!== false` 归一化；注入行超过预算时跳过当前候选继续找更短的，别退回“一条长的挡掉全部”。
 
 ## 同步上游的方法
