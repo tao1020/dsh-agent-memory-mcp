@@ -130,3 +130,62 @@ test('bound concurrent lookups; never retain text in runtime statistics', async 
   assert.equal(calls, 4)
   assert.deepEqual({ ...handler.stats, lastMs: 0 }, { requests: 4, injected: 4, items: 4, empty: 0, skipped: 8, failed: 0, lastMs: 0 })
 })
+
+test('a matching long preview leaves room for a short result without splitting emoji', () => {
+  for (const n of [0, 1]) {
+    const result = formatHits([{ ...hit, abstract: 'DSH' + '字'.repeat(n) + '😀'.repeat(800) },
+      { ...hit, name: 'b', abstract: '保留短摘要' }], DEFAULTS, new Map(), 0, 'DSH')
+    assert.deepEqual(result.ids, ['a', 'b'])
+    assert.match(result.text, /…\n/)
+    assert.doesNotMatch(result.text, /�/)
+    assert.ok(result.text.length <= DEFAULTS.maxChars)
+  }
+})
+
+test('strip embedded historical blocks, not arbitrary user markup', () => {
+  assert.equal(buildQuery({}, { messages: [user('<relevant-memories>\n旧主题\n</relevant-memories>\n查 <xml>')] }), '查 <xml>')
+})
+
+test('live follow-ups never recover old plaintext from unscoped history after a store change', async () => {
+  const queries = []
+  const options = { ...DEFAULTS }
+  const handler = createRecallHandler(options, { recall: async q => { queries.push(q); return [] } })
+  const agent = { session: { id: 's' } }
+  const old = user('旧库问题', 'old')
+  await handler({ agent }, async () => ({ ...turn, messages: [old] }))
+  options.store = '/other'
+  await handler({ agent, messages: [old] }, async () => turn)
+  assert.equal(queries[1], '查一下这个插件')
+})
+
+test('replayed messages skip completed lookups, not edits, failures, other sessions or expired entries', async () => {
+  let calls = 0, clock = 1
+  const handler = createRecallHandler(DEFAULTS, { now: () => clock, recall: async () => {
+    if (++calls === 1) throw new Error('temporary')
+    return []
+  } })
+  const ask = (id, text = 'DSH 设置') => handler({ agent: { session: { id } } }, async () => ({ ...turn, messages: [user(text)] }))
+  await ask('a'); await ask('a'); await ask('a')
+  assert.equal(calls, 2)
+  await ask('b'); await ask('a', 'DSH 更新')
+  clock += 30000
+  await ask('a')
+  assert.equal(calls, 5)
+})
+
+test('keep full text when both entries fit, and do not promote a hidden match', () => {
+  const full = 'DSH' + '字'.repeat(700)
+  const pack = abstract => formatHits([{ ...hit, abstract }, { ...hit, name: 'b', abstract: '短' }], DEFAULTS, new Map(), 0, 'DSH')
+  assert.ok(pack(full).text.includes(full))
+  assert.deepEqual(pack('字'.repeat(1400) + 'DSH').ids, ['b'])
+})
+
+test('message replay suppression respects disabled TTL and absent IDs', async () => {
+  for (const [dedupeTtlMs, id] of [[0, 'id'], [900000, null]]) {
+    let count = 0
+    const handler = createRecallHandler({ ...DEFAULTS, dedupeTtlMs }, { recall: async () => { count++; return [hit] } })
+    const agent = { session: { id: 'session' } }
+    for (let i = 0; i < 2; i++) await handler({ agent }, async () => ({ ...turn, messages: [user('DSH', id)] }))
+    assert.equal(count, 2)
+  }
+})

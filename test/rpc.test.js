@@ -378,6 +378,35 @@ test('a custom endpoint change requires confirmation before reusing keys', async
   })
 })
 
+test('stale hosts cannot reassign keys or add keys for an obsolete endpoint', async () => {
+  const change = { settings: { modelBaseUrl: 'https://b.test' } }
+  for (const keysFirst of [true, false]) {
+    const settings = normalizeSettings({ modelBaseUrl: 'https://a.test' })
+    await withHandler(settings, async first => {
+      let second
+      registerRpc(fakeCtx(fn => { second = fn }), { settings: { ...settings }, keys: [] })
+      if (keysFirst) {
+        assert.equal((await request(first, 'key-add', { key: 'dummy-key-01' })).status, 200)
+        assert.equal((await request(second, 'settings-set', change)).status, 409)
+        assert.equal((await request(second, 'settings-set', { ...change, confirmKeyReuse: 'https://b.test' })).status, 409)
+      } else {
+        assert.equal((await request(first, 'settings-set', change)).status, 200)
+        assert.equal((await request(second, 'key-add', { key: 'dummy-key-01' })).status, 409)
+      }
+    })
+  }
+})
+
+test('direct distill requires the current host to own the bridge', async () => {
+  const settings = normalizeSettings({ command: '/bin/false', store: '/dummy' })
+  for (const ownsBridge of [undefined, async () => false]) {
+    let handler
+    registerRpc(fakeCtx(fn => { handler = fn }), { settings, keys: [{ key: 'dummy-key' }], ownsBridge })
+    const result = await request(handler, 'distill', { expectedStore: settings.store, expectedCommand: settings.command })
+    assert.equal(result.status, 412)
+  }
+})
+
 test('shutdown interrupts a pending distill preflight before starting the worker', async () => {
   const dshRoute = { provider: 'offline', model: 'local' }
   const settings = normalizeSettings({ dshRoute, command: '/bin/false' })
@@ -403,7 +432,7 @@ test('an active distill prevents switching targets, adding keys and double submi
   await writeFile(command, `#!/bin/sh\n[ "$1" = distill ] || exit 1\nsleep 0.2\necho '{"drained":[{}]}'\n`, { mode: 0o700 })
   const settings = normalizeSettings({ command, store: dir })
   let handler
-  registerRpc(fakeCtx(fn => { handler = fn }), { settings, keys: [{ key: 'dummy-key' }] })
+  registerRpc(fakeCtx(fn => { handler = fn }), { settings, keys: [{ key: 'dummy-key' }], ownsBridge: () => true })
   const payload = { expectedStore: dir, expectedCommand: command }
   const first = request(handler, 'distill', payload)
   await new Promise(setImmediate)

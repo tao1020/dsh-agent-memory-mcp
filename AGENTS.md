@@ -48,6 +48,8 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - `health` 只读、必须容错：任一命令失败只丢该段并写进 `errors`，不能整条 RPC 报错。不要调用会同步索引和重写摘要的 `mem inspect`。`mem proposals` 可能耗时几十秒，禁止放进快速体检、20 秒自动刷新或 `agent/pre-step`。
 - 召回新增布尔设置（`deprioritizeEvents`、`relativeTime`）默认 `true`，用 `!== false` 归一化；注入行超过预算时跳过当前候选继续找更短的，别退回“一条长的挡掉全部”。
 
+- 0.7.0 参考 Prime Memory 0.36.6 的单条预算和 DSH Magic Context 0.1.2 的消息去重与查询清理。不得缓存查询原文。跨库追问不能回填旧问题；写锁内校验模型和密钥，手动整理前校验模型桥归属。
+
 ## 同步上游的方法
 
 1. 在 `/Users/tao/code/upstream/agent-memory` 拉取目标 commit，记录完整 SHA。

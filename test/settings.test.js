@@ -66,6 +66,14 @@ test('a broken explicit target cannot fall back to another store or model servic
   }
 })
 
+test('changing the endpoint checks persisted keys even for a direct settings save', async t => {
+  await fixture(t)
+  const initial = await loadSettings()
+  await addOpenCodeKey('dummy-key-01')
+  await assert.rejects(saveSettings({ modelBaseUrl: 'https://other.test' }, initial.settings), { status: 409 })
+  assert.equal((await loadSettings()).settings.modelBaseUrl, initial.settings.modelBaseUrl)
+})
+
 test('concurrent direct key mutations never report success while losing an addition', async t => {
   await fixture(t)
   const tasks = await Promise.allSettled(Array.from({ length: 5 }, (_, i) => addOpenCodeKey(`dummy-key-${i}`)))
