@@ -189,3 +189,11 @@ test('message replay suppression respects disabled TTL and absent IDs', async ()
     assert.equal(count, 2)
   }
 })
+
+test('the first follow-up cannot change its own replay fingerprint', async () => {
+  const agent = { session: { id: 's' } }
+  const handler = createRecallHandler(DEFAULTS, { now: () => 1, recall: async () => [] })
+  for (let i = 0; i < 2; i++) await handler({ agent }, async () => ({ ...turn, messages: [user('继续排查 Redis')] }))
+  assert.equal(handler.stats.requests, 1)
+  assert.equal(handler.stats.skipped, 1)
+})
