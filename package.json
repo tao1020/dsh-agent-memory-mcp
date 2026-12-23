@@ -1,6 +1,6 @@
 {
   "name": "@local/agent-memory-mcp",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "description": "DSH memory bundle: automatic recall plus a settings/status panel for a local agent-memory store.",
   "type": "module",
@@ -36,6 +36,7 @@
     "check": "node --check index.js && node --check client.js && node --check lib/query.js && node --check lib/recall.js && node --check lib/settings.js && node --check lib/rpc.js && node --check lib/bridge.js && node --check lib/model-client.js && node --check lib/dsh-model.js"
   },
   "engines": {
+    "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1",
     "node": ">=22.16.0"
   },
   "license": "MIT"
