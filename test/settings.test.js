@@ -49,6 +49,8 @@ test('only missing files default: corrupt files survive direct saves and key mut
     invalid, '[]', '{"keys":{}}', '{"keys":[{"key":"valid-key"},{}]}', '{"version":2,"keys":[]}',
     '{"opencodeKey":"sk-previous","keys":[{"key":"sk-different"}]}',
     '{"keys":[{"id":"same","key":"first-key"},{"id":"same","key":"second-key"}]}',
+    '{"keys":[{"id":"unsafe-example","key":"unsafe-example"}]}',
+    '{"keys":[{"createdAt":"unsafe-example","key":"unsafe-example"}]}',
   ]) {
     await writeFile(secrets, raw)
     await assert.rejects(addOpenCodeKey('sk-new-example'), safeError)
@@ -64,6 +66,26 @@ test('a broken explicit target cannot fall back to another store or model servic
     await writeFile(settings, JSON.stringify(entry))
     await assert.rejects(loadSettings(), { code: 'INVALID_CONFIG' })
   }
+})
+
+test('stale hosts cannot adopt or overwrite a changed store or executable on unrelated edits', async t => {
+  await fixture(t)
+  const initial = await loadSettings()
+  for (const patch of [{ store: '/new' }, { command: '/other/mem' }]) {
+    await saveSettings({ ...initial.settings, ...patch })
+    await assert.rejects(saveSettings({ enabled: false }, initial.settings, initial), { status: 409 })
+    await assert.rejects(addOpenCodeKey('dummy-key-01', '', initial), { status: 409 })
+    assert.equal((await loadSettings()).settings.enabled, initial.settings.enabled)
+  }
+})
+
+test('key metadata cannot echo a credential even after removing the referenced key', async t => {
+  await fixture(t)
+  const [first] = await addOpenCodeKey('first-example')
+  await addOpenCodeKey('second-example', 'copy first-example')
+  const remaining = await removeOpenCodeKey(first.id)
+  assert.doesNotMatch(JSON.stringify(publicSettings({}, remaining)), /first-example/)
+  await assert.rejects(addOpenCodeKey('invalid\nexample'))
 })
 
 test('changing the endpoint checks persisted keys even for a direct settings save', async t => {
@@ -175,6 +197,26 @@ test('settings round-trip keeps keys out of settings.json and the public payload
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
     await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('scrub raw and already truncated labels against current, other and removed keys', async t => {
+  const { secrets } = await fixture(t)
+  const mixed = publicSettings({}, [{ key: 42 }, null, { key: 'sample-only-key', label: '普通备注' }])
+  assert.deepEqual(mixed.keys.map(k => k.label), ['普通备注'])
+  for (const length of [81, 84, 120]) {
+    const key = 'sample-only-'.padEnd(length, 'z')
+    const prefix = `备份 ${key}`.slice(0, 80)
+    const added = await addOpenCodeKey(key, key)
+    assert.equal(added.at(-1).label, '')
+    const other = { key: `another-sample-${length}`, label: prefix }
+    assert.equal(publicSettings({}, [other, { key }]).keys[0].label, '')
+    await writeFile(secrets, JSON.stringify({ keys: [{ key, label: key.slice(0, 80) }, other] }))
+    assert.deepEqual((await loadKeys()).map(k => k.label), ['', ''])
+    await saveKeys([{ ...other, label: `备注 ${key}` }])
+    assert.equal((await loadKeys())[0].label, '')
+    await saveKeys([{ ...other, label: '普通备注'.repeat(24) }])
+    assert.equal((await loadKeys())[0].label, '普通备注'.repeat(20))
   }
 })
 

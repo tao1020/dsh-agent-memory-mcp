@@ -41,6 +41,39 @@ test('a stalled response body times out and the next key can finish', async (t) 
   assert.equal((await result).text, 'second')
 })
 
+test('key rotation shares one five-minute deadline even when the wall clock moves back', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let elapsed = 0
+  t.mock.method(performance, 'now', () => elapsed)
+  t.mock.method(Date, 'now', () => 800_000 - elapsed)
+  const calls = []
+  const client = createModelClient({ keys: keys('first', 'second', 'third'), fetchImpl: async (_, { signal }) => {
+    calls.push(signal)
+    return new Promise(() => {})
+  } })
+  const result = assert.rejects(client.complete(prompt), { status: 504, code: 'model_timeout' })
+  for (let i = 0; i < 2; i++) {
+    elapsed += 150_000
+    t.mock.timers.tick(150_000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(calls.length, 2)
+  assert.ok(calls.every(signal => signal.aborted))
+  await result
+})
+
+test('model feedback never includes a truncated label from another key', async () => {
+  const key = 'fake-only-prefix-'.padEnd(120, 'x')
+  const list = [{ key: 'other-value', label: `用户 ${key}`.slice(0, 80) }, { key }]
+  const failed = createModelClient({ keys: list, fetchImpl: async () => response(503, {}) })
+  await assert.rejects(failed.complete(prompt), error => {
+    assert.doesNotMatch(`${error.message} ${JSON.stringify(error)}`, /fake-only-prefix/)
+    return true
+  })
+  const ok = createModelClient({ keys: list, fetchImpl: async () => response(200, { choices: [{ message: { content: 'ok' } }] }) })
+  assert.equal((await ok.complete(prompt)).keyLabel, 'Key 1')
+})
+
 test('model errors never relay provider text, credentials, or raw transport errors', async () => {
   const privateText = 'private-prompt Bearer fake-secret'
   const client = createModelClient({

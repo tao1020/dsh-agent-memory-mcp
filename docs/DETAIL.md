@@ -19,7 +19,9 @@
 6. 最多 3 条，压进 1200 字符；预算不够时跳过当前候选继续找更短的，一条都放不下才回退到截断版；`relativeTime` 打开时非 event 记忆带相对时间（`[fact · 3 天前]`），event 不加（abstract 本身已带日期）；生成一条 `<relevant-memories>` user 消息；
 7. 用 `{ ...decision, messages: [injection, ...decision.messages] }` 返回，保留 `startsRequestSeries`。
 
-追问只在同一会话和记忆库内复用近期主题词。按库和会话记录已注入的记忆指纹，默认 15 分钟内不重复注入，内容更新后可以再次出现。召回失败、超时、空结果或 CLI 不存在时，聊天照常继续。命中查询可能进入本地内核的访问记录，请勿在查询中粘贴凭据。
+追问只在会话、记忆库和命令都相同时复用近期主题词。插件只记录实际注入版本的指纹，默认 15 分钟内不重复注入，内容更新后可以再次出现。类型标签无效或超过 32 个字符时，插件改用 `memory`，给摘要留出空间。
+
+自动召回最多等待 1.5 秒。即使子进程未及时退出，插件也会放行当前请求并释放并发名额。概览中的失败次数包含超时，用户取消算作跳过。命中查询可能进入本地内核的访问记录，请勿在查询中粘贴凭据。
 
 ### 长摘要与重复消息
 
@@ -27,7 +29,7 @@
 
 参考 DSH Magic Context，查询前过滤历史记忆块。进程内最多保存 256 个已完成查询的指纹，不缓存查询原文。指纹包括库、会话、命令、用户消息 ID 和查询内容。窗口取 30 秒和去重设置中的较小值。失败、取消或缺少会话或消息 ID 时不记录。
 
-保存模型或增删密钥时，插件在写锁内核对磁盘上的模型和密钥。手动整理前，两种模型模式都要核对本机桥归属。检查不约束绕过桥的外部进程。
+保存设置或增删密钥时，插件在写锁内核对磁盘上的记忆库、命令、模型和密钥。其他实例改过这些配置时，旧实例拒绝写入，请重启后核对。手动整理前，两种模型模式都要核对本机桥归属。检查不约束绕过桥的外部进程。
 
 ## 设置页
 
@@ -37,14 +39,14 @@ Client 通过 `POST /agent-memory/rpc/<method>` 访问 Host：
 |---|---|
 | `status` | 索引/队列/MEMORY.md/模型/路径 |
 | `settings-get` | 读公开设置 |
-| `settings-set` | 保存设置；不接收 key |
+| `settings-set` | 保存设置，不接收密钥。路径草稿附带首次编辑时的 `expectedStore` 和 `expectedCommand`。与当前目标不同则返回 409，兼容未提供两者的旧客户端 |
 | `keys-list` | 列出脱敏 Key、数量、当前模型配置 |
 | `key-add` / `key-remove` | 追加/删除 Key；key 只进 `secrets.json` |
 | `test-connection` | `mem --help` 和只读 SQLite 统计，返回索引总数、有效数和失效数 |
-| `health` | 快速模式读取索引和 `dream-status`；点击“计算提案”才额外执行 `proposals`。失败只影响该项 |
+| `health` | 快速模式只读 `dream-status`；点击“计算提案”才只读查询 SQLite 索引并执行 `proposals`。失败只影响该项 |
 | `models` | 按需读取标题模型使用的 DSH 目录，只返回服务商与模型的 ID、名称和部分加载失败标记 |
 | `test-model` | 向已保存的模型发送固定测试文本。仅自定义 API 需要插件 Key |
-| `recall` | 直接跑一次 `mem recall` |
+| `recall` | 面板发送 `expectedStore` 和 `expectedCommand`。目标不符时返回 409，不执行检索。旧客户端可省略这两个字段 |
 | `distill` | 需传入面板的 `expectedStore` 和 `expectedCommand`，匹配才执行 `mem distill --drain --max 3 --json`。返回处理的任务数，不是新增记忆数 |
 
 RPC 只允许 loopback Host 和同源 Origin；请求体上限 1MB；不额外开端口。
@@ -54,7 +56,7 @@ RPC 只允许 loopback Host 和同源 Origin；请求体上限 1MB；不额外�
 - DSH 模型：打开模型页或点击“刷新模型”时，Host 查询 `modelController.catalog()`。设置只记录 `dshRoute` 中的服务商和模型 ID。测试与手动整理会核对 `expectedRoute`。插件用 `llm.prepareCall()` 调用所选模型，遇到错误、中断或缺失模型时停止，不会切换服务。只返回完整的正文。
 - 自定义 API：`dshRoute` 为空时，`lib/model-client.js` 直连用户配置的地址。以下地址和密钥只用于这种模式。
 - 默认端点：`https://opencode.ai/inference/go/openai/v1`；默认模型 `deepseek-v4.1-flash`。用户可在设置里改 Base URL/模型。
-- Key：最多 20 个，按列表顺序轮换；401/403/408/409/425/429/5xx/网络错误自动切下一个；400 等请求错误不轮换；没有 Key 时测试/蒸馏直接报错。
+- Key：最多 20 个，按列表顺序轮换。遇到 401、403、408、409、425、429、5xx 或网络错误时尝试下一个；遇到 400 则停止。直连请求总计最多等待 5 分钟。配置多个 Key 时，每个最多等待 150 秒。调用方可以提前取消。
 - 桥：Host 在 `webServer` 注册 `/agent-memory/v1/chat/completions`，`auth:'anonymous'`，但 handler 自己只接受 loopback + `Authorization: Bearer <token>`；token 每次 apply 随机生成，写入 `~/.dsh/agent-memory/bridge.json`（0600）。
 - 模型名：本机桥使用已保存的模型，不允许外部请求覆盖。绕过桥的外部进程不受此设置控制。
 - 请求：`messages` 里的 system/developer 合并为 `system`，其余文本合并成一条 user 消息；支持 `max_tokens`/`temperature`；`stream:true` 返回 400。
@@ -65,7 +67,7 @@ RPC 只允许 loopback Host 和同源 Origin；请求体上限 1MB；不额外�
 
 - 只存 `~/.dsh/agent-memory/secrets.json`，目录 0700、文件 0600。
 - 多 Key 存为 `keys:[{id,label,key,createdAt}]`；兼容旧单 Key，读取时不重写。
-- RPC 不返回 key，只返回 `id`/`label`/`masked`/`createdAt`。
+- RPC 只返回 `id`、`label`、`masked` 和 `createdAt`。保存前对照新旧密钥清理备注，再限制为 80 个字符。旧备注在第 80 个字符截断时，也会检查末尾是否含至少 8 个字符的密钥前缀。不要把密钥粘贴到备注里。
 - Key 只用于插件直连，不写入 settings、日志、bridge 响应或聊天。
 
 ## 失败行为

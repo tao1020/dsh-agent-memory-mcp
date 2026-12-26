@@ -409,13 +409,15 @@ test('automatic recall counters are optional; test previews track the current qu
   const ui = await panel((method, payload) => {
     if (method === 'status') return current
     assert.equal(method, 'recall')
+    assert.equal(payload.expectedStore, '/store')
+    assert.equal(payload.expectedCommand, 'mem')
     queries.push(payload.query)
     return queries.length === 1 ? first.promise : { count: 0, ids: [], elapsedMs: 2, text: '' }
   })
   assert.doesNotMatch(pageText(ui), /请求 0|NaN|undefined/)
-  current.recallStats = { requests: 12, injected: 4, items: 7, empty: 3, skipped: 5, failed: 0, lastMs: 17 }
+  current.recallStats = { requests: 12, injected: 4, items: 7, empty: 3, skipped: 5, failed: 2, timedOut: 1, lastMs: 17 }
   await ui.poll()
-  for (const text of ['请求 12', '注入 4 次', '7 条', '无结果 3', '跳过 5', '失败 0', '17 ms']) {
+  for (const text of ['请求 12', '注入 4 次', '7 条', '无结果 3', '跳过 5', '失败 2', '其中超时 1', '17 ms']) {
     assert.ok(pageText(ui).includes(text), text)
   }
   const input = () => pageElements(ui).find((node) => node.type === 'input').props
@@ -431,6 +433,33 @@ test('automatic recall counters are optional; test previews track the current qu
   assert.deepEqual(queries, ['first', 'second'])
   assert.match(pageText(ui), /没有命中/)
   assert.doesNotMatch(pageText(ui), /wrong preview/)
+})
+
+test('path drafts retain the original target across polls; discard accepts the new target only', async () => {
+  let current = snapshot()
+  const writes = []
+  const ui = await panel((method, payload) => {
+    if (method === 'status') return current
+    writes.push(payload)
+    throw Object.assign(new Error('conflict'), { status: 409 })
+  })
+  ui.select('设置')
+  ui.page().props.update({ docsUrl: 'https://draft.test' })
+  ui.page().props.update({ store: '/draft' })
+  current = snapshot({ command: '/other/mem', store: '/other' })
+  await ui.poll()
+  ui.page().props.update({ store: '/draft-2' })
+  await ui.page().props.onSave('paths')
+  assert.equal(writes[0].expectedStore, '/store')
+  assert.equal(writes[0].expectedCommand, 'mem')
+  assert.equal(ui.page().props.form.store, '/draft-2')
+  pageElements(ui).find(node => node.children[0] === '撤销路径修改').props.onClick()
+  assert.equal(ui.page().props.form.store, '/other')
+  assert.equal(ui.page().props.form.docsUrl, 'https://draft.test')
+  ui.page().props.update({ command: '/new/mem' })
+  await ui.page().props.onSave('paths')
+  assert.equal(writes[1].expectedStore, '/other')
+  assert.equal(writes[1].expectedCommand, '/other/mem')
 })
 
 test('saving a path drops cached results before the status refresh; external changes invalidate pending reads', async () => {
@@ -458,10 +487,12 @@ test('saving a path drops cached results before the status refresh; external cha
   assert.equal(ui.page().props.health, null)
   ui.select('概览')
   assert.equal(ui.page().props.recallResult, null)
+  assert.equal(ui.page().props.recallQuery, '')
   assert.ok(pageElements(ui).find((node) => node.children[0] === '整理会话').props.disabled)
   refresh.resolve(next)
   await new Promise(setImmediate)
   slow = true
+  ui.page().props.setRecallQuery('new query')
   const recall = ui.page().props.onTestRecall()
   ui.select('体检')
   const health = ui.page().props.onReload()
@@ -472,6 +503,7 @@ test('saving a path drops cached results before the status refresh; external cha
   assert.equal(ui.page().props.health, null)
   ui.select('概览')
   assert.equal(ui.page().props.recallResult, null)
+  assert.equal(ui.page().props.recallQuery, '')
 })
 
 test('distill is bound to the displayed target, requires a Key and asks for refresh on conflict', async () => {
@@ -540,11 +572,12 @@ test('quick health and proposal generation are separate, explicit requests', asy
   const ui = await panel((method, payload) => {
     if (method === 'status') return snapshot()
     modes.push(payload.quick)
-    return { quick: payload.quick, inspect: { total: 5, invalid: 0 } }
+    return { quick: payload.quick, inspect: payload.quick ? null : { total: 5, invalid: 0 } }
   })
   ui.select('体检')
   await ui.page().props.onReload()
   assert.deepEqual(modes, [true])
+  assert.match(pageElements(ui).find(({ props }) => props.label === '失效记忆').props.note, /计算提案/)
   await ui.page().props.onProposals()
   assert.deepEqual(modes, [true, false])
 })

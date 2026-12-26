@@ -215,16 +215,44 @@ test('RPC test-model surfaces model failures', async () => {
   }
 })
 
-test('quick health skips proposal generation even when proposals would fail', async t => {
+test('quick health skips index reads and proposal generation even when both would fail', async t => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-quick-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const command = await fakeMemScript(home, { proposalsError: true })
+  await writeFile(path.join(home, 'store/.index/index.db'), 'invalid')
   await withHandler(normalizeSettings({ command, store: path.join(home, 'store') }), async handler => {
     const { value } = await request(handler, 'health', { quick: true })
-    assert.equal(value.inspect.duplicates, 1)
+    assert.equal(value.inspect, null)
+    assert.equal(value.dream.status, 'idle')
     assert.equal(value.proposals, null)
     assert.equal(value.quick, true)
     assert.deepEqual(value.errors, [])
+    const full = await request(handler, 'health')
+    assert.deepEqual(full.value.errors.map(e => e.cmd), ['inspect', 'proposals'])
+    assert.equal(full.value.dream.status, 'idle')
+  })
+})
+
+test('a stale panel cannot send manual queries to a changed target', async () => {
+  await withHandler(normalizeSettings({ command: '/bin/false', store: '/new' }), async handler => {
+    for (const [expectedStore, expectedCommand] of [['/old', '/bin/false'], ['/new', '/old/mem']]) {
+      const result = await request(handler, 'recall', { query: 'private', expectedStore, expectedCommand })
+      assert.equal(result.status, 409)
+      assert.doesNotMatch(JSON.stringify(result), /private/)
+    }
+  })
+})
+
+test('a path write rejects stale command or store from another panel on the same host', async () => {
+  await withHandler(normalizeSettings({ command: 'mem', store: '/new' }), async handler => {
+    for (const [expectedCommand, expectedStore] of [['mem', '/old'], ['wrong', '/new']]) {
+      const reply = await request(handler, 'settings-set', { settings: { store: '/proposed' }, expectedCommand, expectedStore })
+      assert.equal(reply.status, 409)
+      assert.doesNotMatch(JSON.stringify(reply), /proposed/)
+      assert.equal((await request(handler, 'settings-get')).value.settings.store, '/new')
+    }
+    const saved = await request(handler, 'settings-set', { settings: { store: '/proposed' }, expectedCommand: 'mem', expectedStore: '/new' })
+    assert.equal(saved.value.settings.store, '/proposed')
   })
 })
 
