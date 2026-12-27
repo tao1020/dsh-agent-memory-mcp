@@ -18,10 +18,10 @@ window.__ModuleLoader__.load({
         --am-error:var(--dsw-alias-state-error-primary);
         --am-warn:var(--dsw-alias-state-warn-primary);
         --am-tint:color-mix(in srgb,var(--am-accent) 9%,transparent);
-        container:am / inline-size; width:100%; max-width:1040px; min-width:0;
+        container:am / inline-size; width:100%; max-width:1480px; min-width:0;
         max-height:calc(100dvh - 76px); overflow:auto; overscroll-behavior:contain;
-        scrollbar-width:thin; scrollbar-gutter:stable; margin-inline:auto; padding:18px clamp(12px,3%,28px) 32px;
-        font-size:13px; line-height:1.5; color:var(--am-text); overflow-wrap:anywhere;
+        scrollbar-width:thin; scrollbar-gutter:stable; margin-inline:auto; padding:clamp(14px,3%,36px) clamp(12px,4%,64px) 48px;
+        font-size:.875rem; line-height:1.55; color:var(--am-text); overflow-wrap:anywhere;
       }
       .am-root,.am-root * {box-sizing:border-box}
       .am-root :is(button,input,select,summary,a,pre):focus-visible {outline:2px solid var(--am-accent);outline-offset:2px}
@@ -36,30 +36,60 @@ window.__ModuleLoader__.load({
       .am-identity {gap:10px;flex-wrap:wrap}
       .am-mark {display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--am-tint);color:var(--am-accent)}
       .am-title {margin:0;font-size:20px;line-height:1.3;font-weight:650;letter-spacing:-.02em}
-      .am-badge {display:inline-flex;gap:6px;color:var(--am-muted);font-size:12px;flex:none}
+      .am-badge {display:inline-flex;gap:6px;color:var(--am-muted);font-size:.8125rem;flex:none}
       .am-dot {width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-idle-primary)}
       .am-dot[data-on=true] {background:var(--am-ok)}
-      .am-tabs {display:flex;gap:clamp(8px,2.5cqi,26px);margin:12px 0 16px;border-bottom:1px solid var(--am-line);overflow-x:auto;scrollbar-width:thin;white-space:nowrap}
+      .am-tabs {display:flex;gap:clamp(8px,2.5cqi,26px);margin:16px 0 clamp(20px,3cqi,36px);border-bottom:1px solid var(--am-line);overflow-x:auto;scrollbar-width:thin;white-space:nowrap}
       .am-root .am-tab:focus-visible {outline-offset:-3px}
       .am-root .am-tab {display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 3px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--am-muted);font-weight:550}
       .am-root .am-tab:hover {color:var(--am-text)}
       .am-root .am-tab[data-active=true] {color:var(--am-accent);border-color:currentColor;font-weight:650}
-      .am-card,.am-metrics {border:1px solid var(--am-line);background:var(--am-card);border-radius:12px;min-width:0}
-      .am-card {padding:clamp(12px,2cqi,18px)}
-      .am-metrics,.am-grid,.am-split {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
-      .am-metrics {gap:0;grid-template-columns:repeat(2,minmax(0,1fr));background:linear-gradient(105deg,var(--am-tint),transparent 65%),var(--am-card)}
-      .am-metric {padding:14px clamp(12px,2cqi,20px);min-width:0}
-      .am-metric:nth-child(even) {border-inline-start:1px solid var(--am-line)}
-      .am-metric:nth-child(n+3) {border-top:1px solid var(--am-line)}
-      .am-stat-label,.am-stat-note,.am-note,.am-section-desc,.am-row-desc,.am-legend,.am-empty,.am-help-text {color:var(--am-muted);font-size:12px}
+      .am-card {min-width:0;border:0;padding:0;margin:0}
+      .am-grid,.am-split {display:grid;grid-template-columns:minmax(0,1fr);gap:22px;align-items:start}
+      .am-split>* {min-width:0}
+      .am-split>:not(:first-child) {padding-block-start:20px;border-block-start:1px solid var(--am-line)}
+      .am-search {display:block;position:relative;isolation:isolate;overflow:hidden;border-radius:20px;padding:clamp(18px,4cqi,54px);background:color-mix(in srgb,var(--am-accent) 7%,var(--am-bg))}
+      .am-rings {position:absolute;z-index:-1;inset-inline-end:-5%;inset-block-start:50%;transform:translateY(-50%);width:48%;color:var(--am-accent);pointer-events:none}
+      .am-search-body {max-inline-size:62%}
+      .am-search .am-section-title {font-size:clamp(1.3rem,.95rem + 1.5cqi,2.25rem);line-height:1.3;letter-spacing:.015em}
+      .am-search .am-section-desc {margin-block-start:8px;line-height:1.7}
+      .am-query {display:flex;align-items:center;gap:10px;background:var(--am-bg);border:1px solid var(--am-edge);border-radius:15px;padding:7px 7px 7px 17px;box-shadow:0 6px 18px color-mix(in srgb,var(--am-accent) 8%,transparent);color:var(--am-muted)}
+      .am-query:focus-within {border-color:var(--am-accent);box-shadow:0 0 0 4px var(--am-tint)}
+      .am-query .am-input {border:0;padding:6px 0;background:transparent;color:var(--am-text);font-size:1rem;flex:1}
+      .am-query .am-input::placeholder {color:var(--am-muted)}
+      .am-query .am-btn.primary {padding:9px 20px;flex:none;border-radius:10px}
+      .am-results:not(:empty) {margin-block-start:16px;font-weight:600}
+      .am-results+.am-pre {margin-block-start:10px;max-height:40dvh;font:inherit;line-height:1.85;white-space:pre-wrap}
+      .am-workspace {margin-block-start:clamp(26px,3.5cqi,48px)}
+      .am-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:18px}
+      .am-pair .am-stat {display:flex;flex-direction:column;align-items:start;gap:2px}
+      .am-pair .am-stat-value {order:-1;margin:0;font-size:clamp(1.35rem,1rem + 1cqi,2rem)}
+      .am-pair .am-stat-label {color:var(--am-text);font-size:inherit}
+      .am-runtime {margin-block-start:18px}
+      .am-runtime>summary {cursor:pointer;padding-block:8px;color:var(--am-muted);font-size:.8125rem}
+      .am-runtime>summary:hover {color:var(--am-accent)}
+      .am-history,.am-library {margin-block-start:26px}
+      .am-distribution {display:flex;align-items:center;flex-wrap:wrap;gap:18px}
+      .am-track {width:84px;height:84px;flex:none;transform:rotate(-90deg)}
+      .am-distribution .am-legend {display:grid;gap:6px;margin:0;font-size:inherit;color:var(--am-text)}
+      .am-recall-stats .am-legend:first-child {font-size:inherit;color:var(--am-text);font-weight:550}
+      .am-library {background:var(--am-card);border-radius:14px;padding:18px}
+      .am-settings>.am-card:only-child {max-inline-size:52rem}
+      .am-settings .am-section-title,.am-settings legend {font-size:1.15rem;font-weight:650}
+      .am-settings .am-actions:not(.am-section-head *) {margin-block-start:16px}
+      .am-settings .am-section-desc {font-size:.8125rem;max-inline-size:66ch}
+      .am-health-stats {background:var(--am-card);padding:20px;border-radius:14px}
+      .am-quickstart {padding-inline-start:22px;line-height:2.2;margin:0}
+      .am-quickstart li::marker {font-weight:650;color:var(--am-accent)}
+      .am-stat-label,.am-stat-note,.am-note,.am-section-desc,.am-row-desc,.am-legend,.am-empty,.am-help-text {color:var(--am-muted);font-size:.8125rem}
       .am-stat-label .am-icon {color:var(--am-accent)}
       .am-stat-value {font-size:clamp(20px,3cqi,26px);line-height:1.25;font-weight:630;letter-spacing:-.025em;margin-top:6px}
       .am-stat-note,.am-section-desc,.am-row-desc {margin-top:3px}
       .am-stat-value,.am-legend,.am-recall-stats {font-variant-numeric:tabular-nums}
-      .am-section {margin-top:12px}
-      .am-section-head {margin-bottom:12px;gap:10px}
+      .am-section:not(:first-child) {margin-block-start:24px}
+      .am-section-head {margin-bottom:18px;gap:10px}
       .am-section-head>:first-child {flex:1 1 150px;min-width:0}
-      .am-section-title {font-size:14px;font-weight:650;line-height:1.5;margin:0}
+      .am-section-title {font-size:1.05rem;font-weight:650;line-height:1.5;margin:0}
       .am-row {padding:10px 0;border-top:1px solid var(--am-line);gap:12px}
       .am-row:last-child {padding-bottom:0}
       .am-row-main {min-width:0;flex:1}
@@ -71,18 +101,18 @@ window.__ModuleLoader__.load({
       .am-input {display:block;min-width:0;width:100%;padding:7px 10px;border:1px solid var(--am-edge);border-radius:8px;background:var(--am-bg)}
       .am-input:focus {border-color:var(--am-accent)}
       .am-input[aria-invalid=true] {border-color:var(--am-error)}
-      .am-field-error {margin-top:4px;color:var(--am-error);font-size:12px}
+      .am-field-error {margin-top:4px;color:var(--am-error);font-size:.8125rem}
       .am-root select.am-input {appearance:auto;color:inherit;font:inherit;text-overflow:ellipsis;cursor:pointer}
       .am-actions>.am-input {flex:1 1 150px;width:auto}
       .am-grid.two {column-gap:18px;row-gap:0;align-items:start}
       .am-root .am-btn {display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--am-edge);background:var(--am-bg);border-radius:8px;padding:6px 12px;min-height:34px;font-weight:550}
-      .am-root .am-btn.ghost {background:transparent;border-color:var(--am-line)}
+      .am-root .am-btn.ghost {background:transparent;border-color:transparent;color:var(--am-muted)}
       .am-root .am-btn.primary {color:var(--am-bg);background:var(--am-text);border-color:var(--am-text)}
       .am-root .am-btn.danger {color:var(--am-error);border-color:transparent;background:transparent}
       .am-root .am-btn:not(:disabled):hover {border-color:var(--am-accent);box-shadow:0 0 0 2px var(--am-tint)}
-      .am-root .am-toggle {position:relative;width:38px;height:22px;padding:0;flex:none;border:0;border-radius:20px;background:color-mix(in srgb,var(--am-muted) 60%,var(--am-bg))}
-      .am-toggle[data-on=true] {background:var(--am-accent)}
-      .am-toggle:after {content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--am-bg)}
+      .am-root .am-toggle {position:relative;width:38px;height:24px;padding:0;flex:none;border:0;border-radius:20px;background:color-mix(in srgb,var(--am-muted) 60%,var(--am-bg))}
+      .am-root .am-toggle[data-on=true] {background:var(--am-accent)}
+      .am-toggle:after {content:'';position:absolute;top:4px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--am-bg)}
       .am-toggle[data-on=true]:after {transform:translateX(16px)}
       @media(prefers-reduced-motion:no-preference) {.am-toggle:after {transition:transform .14s ease}}
       .am-option {position:relative;border-top:1px solid var(--am-line);padding-block:9px}
@@ -96,7 +126,7 @@ window.__ModuleLoader__.load({
       .am-empty {padding:8px 0}
       .am-code,.am-pre {font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
       .am-code {color:var(--am-text)}
-      .am-pre {white-space:pre-wrap;max-height:240px;overflow:auto;background:var(--am-bg);border:1px solid var(--am-line);border-radius:8px;padding:12px;margin:0}
+      .am-pre {white-space:pre-wrap;min-width:0;max-height:240px;overflow:auto;background:var(--am-bg);border:1px solid var(--am-line);border-radius:8px;padding:12px;margin:0}
       .am-notice {background:var(--am-tint);border-radius:8px;padding:10px 12px;margin:10px 0}
       .am-notice .am-btn {margin-inline-start:8px}
       .am-error {border-inline-start:3px solid var(--am-error);background:color-mix(in srgb,var(--am-error) 7%,transparent)}
@@ -105,30 +135,36 @@ window.__ModuleLoader__.load({
       .am-legend {gap:6px 15px;margin-top:8px}
       .am-legend span {display:inline-flex;align-items:center;gap:6px}
       .am-legend i {width:8px;height:8px;border-radius:2px}
-      .am-track {display:flex;height:7px;gap:2px;overflow:hidden;border-radius:4px;margin-top:12px}
-      .am-track span {min-width:2px;border-radius:2px}
-      .am-recall-stats {border-top:1px solid var(--am-line);margin-top:14px;padding-top:12px}
-      .am-recall-stats strong {font-weight:600}
-      .am-history .am-legend {margin-top:14px;gap:10px 20px}
-      .am-history .am-legend span {color:var(--am-text);font-size:13px}
       .am-runtime .am-row {flex-wrap:wrap}
       .am-runtime .am-row-main {flex:1 1 155px}
-      .am-runtime .am-section-head {margin-bottom:8px}
-      .am-split {align-items:stretch}
-      .am-split .am-pre {max-height:280px}
-      .am-quickstart {margin:0;padding-inline-start:20px;line-height:1.9}
       @container am (min-width:460px) {
-        .am-grid.two {grid-template-columns:repeat(2,minmax(0,1fr))}
+        .am-grid.two {grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr))}
         .am-runtime .am-row-main {display:grid;grid-template-columns:105px minmax(0,1fr);gap:12px;align-items:center}
         .am-runtime .am-row-desc {margin:0}
       }
       @container am (min-width:600px) {
-        .am-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
-        .am-metrics {grid-template-columns:repeat(4,minmax(0,1fr))}
-        .am-metric:nth-child(n+3) {border-top:0}
-        .am-metric+.am-metric {border-inline-start:1px solid var(--am-line)}
+        .am-health-stats {grid-template-columns:repeat(3,minmax(0,1fr))}
       }
-      @container am (min-width:700px) {.am-split {grid-template-columns:repeat(2,minmax(0,1fr))}}
+      @container am (min-width:780px) {
+        .am-split {grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:clamp(26px,4cqi,60px)}
+        .am-split>:not(:first-child) {padding-block-start:0;border-block-start:0;border-inline-start:1px solid var(--am-line);padding-inline-start:clamp(26px,4cqi,60px)}
+        .am-split>:only-child,.am-docs>:first-child {grid-column:1/-1}
+        .am-docs>:nth-child(2) {border-inline-start:0;padding-inline-start:0}
+        .am-docs .am-actions {max-width:52rem}
+      }
+      @container am (max-width:720px) {
+        .am-search-body {max-inline-size:none}
+        .am-rings {opacity:.35;width:56%;inset-inline-end:-19%;inset-block-start:18%}
+        .am-search .am-section-desc {max-width:80%}
+      }
+      @container am (max-width:380px) {
+        .am-query {padding:5px 5px 5px 10px;gap:4px}
+        .am-query>.am-icon {display:none}
+        .am-query .am-btn.primary {padding:7px 10px}
+        .am-search .am-section-desc {max-width:none}
+        .am-heading .am-badge {flex-basis:100%}
+        .am-heading .am-identity {flex:1}
+      }
       @container am (max-width:490px) {
         .am-tab .am-icon {display:none}
         .am-tabs {gap:0;justify-content:space-between}
@@ -136,7 +172,7 @@ window.__ModuleLoader__.load({
         .am-identity {gap:7px}
         .am-heading .am-btn {padding:5px 8px}
       }
-      @container am (max-width:260px) {.am-metrics {grid-template-columns:minmax(0,1fr)}.am-metric:nth-child(even) {border-inline-start:0;border-top:1px solid var(--am-line)}}
+      @container am (max-width:260px) {.am-tabs {display:grid;grid-template-columns:repeat(3,1fr)}}
     `
 
     function ensureStyle() {
@@ -159,7 +195,7 @@ window.__ModuleLoader__.load({
       models: '无法读取 DSH 模型列表，请刷新模型。自定义 API 仍可使用。',
       'test-model': '模型测试失败。请检查 DSH 登录和模型权限，或自定义 API 的地址与密钥。',
       'test-connection': '连接测试失败。请确认 mem 可执行，且所选记忆库的索引存在并可读。',
-      recall: '召回测试失败。请在“设置”检查 mem 和 store 路径，或调整召回超时。',
+      recall: '搜索失败。请在“设置”检查命令和记忆库路径，或调整召回超时。',
       health: '体检失败。请检查 mem 和 store 路径后重新体检。',
       distill: '未能确认整理结果。请刷新查看队列，再检查模型和路径设置。',
     }
@@ -215,7 +251,7 @@ window.__ModuleLoader__.load({
     }
 
     function Stat({ label, value, note, glyph }) {
-      return h('div', { className: glyph ? 'am-metric' : 'am-card' },
+      return h('div', { className: 'am-stat' },
         h('div', { className: 'am-stat-label' }, glyph && icon(glyph), label),
         h('div', { className: 'am-stat-value' }, value),
         note ? h('div', { className: 'am-stat-note' }, note) : null)
@@ -304,21 +340,20 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function Section({ title, desc, right, children }) {
+    function Section({ title, desc, right, children, id }) {
       return h('div', { className: 'am-section' },
         h('div', { className: 'am-section-head' },
           h('div', null,
-            h('h3', { className: 'am-section-title' }, title),
-            desc ? h('div', { className: 'am-section-desc' }, desc) : null),
+            h('h3', { className: 'am-section-title', id }, title),
+            desc ? h('div', { className: 'am-section-desc', id: id && `${id}-hint` }, desc) : null),
           right ? h('div', { className: 'am-actions' }, right) : null),
         children)
     }
 
     function recallStats(stats) {
-      if (!stats || !Number.isFinite(stats.requests)) return null
+      if (!Number.isFinite(stats?.requests)) return h('div', { className: 'am-empty' }, '暂时没有自动召回统计。')
       const number = (key) => Number.isFinite(stats[key]) ? stats[key] : '—'
       return h('div', { className: 'am-recall-stats' },
-        h('strong', null, '自动召回'),
         h('div', { className: 'am-legend' },
           h('span', null, `请求 ${number('requests')} 次`),
           h('span', null, `注入 ${number('injected')} 次（${number('items')} 条）`),
@@ -337,41 +372,54 @@ window.__ModuleLoader__.load({
         ['已取消', jobs?.cancelled, 'var(--dsw-alias-state-idle-primary)'],
       ]
       const complete = groups.every(([, count]) => Number.isInteger(count) && count >= 0)
+      const total = complete ? groups.reduce((sum, [, count]) => sum + count, 0) : 0
+      let offset = 0
       return h('div', { className: 'am-history' },
         h(Section, { title: '历史任务', desc: '只统计已结束的任务，不含当前队列。' }),
-        complete && groups.some(([, count]) => count > 0)
-          ? h('div', { className: 'am-track', 'aria-hidden': true },
-            groups.map(([label, count, background]) => count > 0
-              ? h('span', { key: label, style: { flex: count, background } }) : null)) : null,
-        h('div', { className: 'am-legend' }, groups.map(([label, count, background]) =>
-          h('span', { key: label }, h('i', { style: { background }, 'aria-hidden': true }), `${label} ${count ?? '—'}`))))
+        h('div', { className: 'am-distribution' },
+          total > 0 ? h('svg', { className: 'am-track', 'aria-hidden': true, viewBox: '0 0 80 80', fill: 'none' },
+            groups.map(([label, count, stroke]) => {
+              if (!count) return null
+              const start = offset
+              offset += count
+              return h('circle', { key: label, cx: 40, cy: 40, r: 33, pathLength: total, stroke, strokeWidth: 9,
+                strokeDasharray: count + ' ' + (total - count), strokeDashoffset: -start })
+            })) : null,
+          h('div', { className: 'am-legend' }, groups.map(([label, count, background]) =>
+            h('span', { key: label }, h('i', { style: { background }, 'aria-hidden': true }), label + ' ' + (count ?? '—'))))))
     }
 
-    function Overview({ data, busy, distillBlock, feedback, onDistill, onTestRecall, recallQuery, setRecallQuery, recallResult }) {
+    // Nested, off-centre growth rings are decorative, not a time series.
+    function memoryRings() {
+      return h('svg', { className: 'am-rings', viewBox: '0 0 480 300', fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
+        Array.from({ length: 29 }, (_, i) => h('path', { key: i,
+          transform: 'translate(' + (234 + i * 1.7) + ' 148) rotate(' + (i * 2 - 34) + ') scale(' + (.08 + i * .042) + ')',
+          d: 'M-163 -27 C-137 -100 -65 -75 -12 -121 S105 -146 130 -81 S218 12 157 64 S54 89 8 127 S-116 139 -131 84 S-185 46 -163 -27Z',
+          vectorEffect: 'non-scaling-stroke', strokeWidth: i % 7 ? 1 : 1.6, opacity: .62 - i * .017,
+        })),
+        h('circle', { cx: 234, cy: 148, r: 4, fill: 'currentColor' }))
+    }
+
+    function Overview({ data, busy, searchId, searchError, distillBlock, feedback, onDistill, onTestRecall, recallQuery, setRecallQuery, recallResult }) {
       const status = data.status
       const missing = status.storeExists === false
       const pending = missing ? null : status.pending?.files
       const jobs = missing ? null : status.jobs
       const active = jobs?.active
+      const route = data.settings.dshRoute
+      const model = route ? `${route.provider} / ${route.model}` : data.settings.modelModel || status.model?.model
       const canRecall = !busy.recall && recallQuery.trim() !== ''
       const fileSize = (file) => file?.exists && Number.isFinite(file.bytes) ? bytes(file.bytes) : '—'
       return h('div', null,
-        h('div', { className: 'am-metrics' },
-          h(Stat, { glyph: 'queue', label: '活跃任务', value: active ?? '—',
-            note: jobs?.other ? '仅统计可识别的任务' : active === 0 ? '无活跃任务' : active > 0 ? '写入队列' : '队列状态未知' }),
-          h(Stat, { glyph: 'pending', label: '待确认建议', value: pending ?? '—', note: pending == null ? '建议数量未知' : '不计入写入队列' }),
-          h(Stat, { glyph: 'index', label: '索引大小', value: fileSize(status.index), note: status.index?.exists === false ? '未找到索引' : 'index.db' }),
-          h(Stat, { glyph: 'docs', label: '记忆摘要', value: fileSize(status.memory), note: status.memory?.exists === false ? '尚未生成' : 'MEMORY.md' })),
-        h('div', { className: 'am-split am-section' },
-          h('div', { className: 'am-card' }, jobHistory(jobs),
-            jobs?.other > 0 ? h('div', { className: 'am-note' }, `另有 ${jobs.other} 个任务状态未知，未计入分布。`) : null,
-            recallStats(data.recallStats ?? status.recallStats)),
-          h('div', { className: 'am-card' },
-            h(Section, { title: '测试召回', desc: '命中会留下访问记录，不注入对话，不计入自动召回。' }),
-            h('div', { className: 'am-actions' },
+        h('search', { className: 'am-search', 'aria-labelledby': searchId },
+          memoryRings(),
+          h('div', { className: 'am-search-body' },
+            h(Section, { title: '搜索长期记忆', id: searchId, desc: `预览符合召回条件的记忆，最多 ${data.settings.maxItems ?? 3} 条。命中会留下访问记录，不会注入对话。` }),
+            h('div', { className: 'am-query' }, icon('recall', 21),
               h('input', {
-                className: 'am-input', value: recallQuery, placeholder: '例如：项目发布流程', maxLength: 2000,
-                'aria-label': '测试召回查询',
+                className: 'am-input', type: 'search', autoComplete: 'off', enterKeyHint: 'search',
+                value: recallQuery, placeholder: '例如：项目发布流程', maxLength: 2000,
+                'aria-labelledby': searchId, 'aria-describedby': searchId + '-hint',
                 onChange: (event) => setRecallQuery(event.target.value),
                 onKeyDown: (event) => {
                   if (event.key !== 'Enter' || event.nativeEvent?.isComposing || event.keyCode === 229) return
@@ -379,27 +427,46 @@ window.__ModuleLoader__.load({
                   if (canRecall && !event.repeat) onTestRecall()
                 },
               }),
-              h('button', { type: 'button', className: 'am-btn', disabled: !canRecall, onClick: onTestRecall }, busy.recall ? '召回中…' : '召回')),
-            recallResult ? h('div', { role: 'status', className: 'am-note' }, recallResult.summary) : null,
-            recallResult?.text ? h('pre', { className: 'am-pre', tabIndex: 0, style: { marginTop: 9 } }, recallResult.text) : null)),
-        h('div', { className: 'am-card am-runtime am-section' },
-          h(Section, { title: '会话整理', desc: '每次最多处理 3 个任务，不会确认建议。',
-            right: h('button', { type: 'button', className: 'am-btn', disabled: !!busy.distill || !!distillBlock, onClick: onDistill }, busy.distill ? '整理中…' : '整理会话'),
-          }),
-          distillBlock ? h('div', { className: 'am-notice' }, distillBlock) : null,
-          busy.distill ? h('progress', { 'aria-label': '整理会话' }) : null,
-          feedback,
-          [
-            ['整理目标', status.store, status.storeExists, '目录存在', '未找到'],
-            ['命令', status.command, status.commandExists, '可执行', '未找到或不可执行'],
-            status.model?.source === 'dsh'
-              ? ['整理模型', status.model.model, !status.model.sessionOnly, 'DSH 已选', '仅限会话']
-              : ['整理模型', status.model?.model, status.model?.hasKeys, `${status.model?.keyCount ?? '—'} 个 Key`, '需要 Key'],
-          ].map(([label, value, on, yes, no]) => h('div', { className: 'am-row', key: label },
-            h('div', { className: 'am-row-main' },
-              h('div', { className: 'am-row-title' }, label),
-              h('div', { className: 'am-row-desc am-code' }, value || '未配置')),
-            h(Badge, { on }, on == null ? '未知' : on ? yes : no)))))
+              h('button', { type: 'button', className: 'am-btn primary', disabled: !canRecall, onClick: onTestRecall }, busy.recall ? '搜索中…' : '搜索')))),
+        busy.recall ? h('progress', { 'aria-label': '搜索长期记忆' }) : null,
+        searchError,
+        h('div', { role: 'status', className: 'am-results' }, recallResult?.summary),
+        recallResult?.text ? h('pre', { className: 'am-pre', tabIndex: 0 }, recallResult.text) : null,
+        h('div', { className: 'am-split am-workspace' },
+          h('section', null,
+            h(Section, { title: '会话整理', desc: `会话内容将发送给${model ? `模型 ${model}` : '已保存的模型'}。每次最多处理 3 个任务，不会确认建议。`,
+              right: h('button', { type: 'button', className: 'am-btn', disabled: !!busy.distill || !!distillBlock, onClick: onDistill }, busy.distill ? '整理中…' : '整理会话'),
+            }),
+            busy.distill ? h('progress', { 'aria-label': '整理会话' }) : null,
+            feedback,
+            distillBlock ? h('div', { className: 'am-notice' }, distillBlock) : null,
+            h('div', { className: 'am-pair' },
+              h(Stat, { glyph: 'queue', label: '活跃任务', value: active ?? '—',
+                note: jobs?.other ? '仅统计可识别的任务' : active === 0 ? '无活跃任务' : active > 0 ? '写入队列' : '队列状态未知' }),
+              h(Stat, { glyph: 'pending', label: '待确认建议', value: pending ?? '—', note: pending == null ? '建议数量未知' : '不计入写入队列' })),
+            h('details', { className: 'am-runtime' },
+              h('summary', null, '整理目标、命令与模型'),
+              [
+                ['整理目标', status.store, status.storeExists, '目录存在', '未找到'],
+                ['命令', status.command, status.commandExists, '可执行', '未找到或不可执行'],
+                status.model?.source === 'dsh'
+                  ? ['整理模型', status.model.model, !status.model.sessionOnly, 'DSH 已选', '仅限会话']
+                  : ['整理模型', status.model?.model, status.model?.hasKeys, `${status.model?.keyCount ?? '—'} 个 Key`, '需要 Key'],
+              ].map(([label, value, on, yes, no]) => h('div', { className: 'am-row', key: label },
+                h('div', { className: 'am-row-main' },
+                  h('div', { className: 'am-row-title' }, label),
+                  h('div', { className: 'am-row-desc am-code' }, value || '未配置')),
+                h(Badge, { on }, on == null ? '未知' : on ? yes : no)))),
+            jobHistory(jobs),
+            jobs?.other > 0 ? h('div', { className: 'am-note' }, '另有 ' + jobs.other + ' 个任务状态未知，未计入分布。') : null),
+          h('section', null,
+            h(Section, { title: '自动召回', desc: '仅统计对话前的自动查询。' }),
+            recallStats(data.recallStats ?? status.recallStats),
+            h('div', { className: 'am-library' },
+              h(Section, { title: '记忆库' }),
+              h('div', { className: 'am-pair' },
+                h(Stat, { glyph: 'index', label: '索引大小', value: fileSize(status.index), note: status.index?.exists === false ? '未找到索引' : 'index.db' }),
+                h(Stat, { glyph: 'docs', label: '记忆摘要', value: fileSize(status.memory), note: status.memory?.exists === false ? '尚未生成' : 'MEMORY.md' }))))))
     }
 
     function RecallTab({ form, update, onSave, busy, validation }) {
@@ -409,7 +476,7 @@ window.__ModuleLoader__.load({
         ['deprioritizeEvents', '降低事件优先级', '同等相关时，优先显示规则和事实。', form.deprioritizeEvents !== false],
         ['relativeTime', '标注相对时间', '在记忆旁显示“3 天前”等标注，帮助判断信息是否过时。', form.relativeTime !== false],
       ]
-      return h('div', null,
+      return h('div', { className: 'am-split am-settings' },
         h('div', { className: 'am-card' },
           h(Section, { title: '自动召回', desc: '开关立即生效，数值参数需单独保存。' }),
           options.map(([key, label, description, on]) => h('div', { key, className: 'am-option', onPointerLeave: leaveOption },
@@ -417,12 +484,12 @@ window.__ModuleLoader__.load({
               h('div', { className: 'am-row-title' }, label),
               h(Toggle, { label, on, disabled: !!busy.write, onChange: () => onSave({ [key]: !on }) })),
             help(label, description)))),
-        h('div', { className: 'am-card am-section' },
+        h('div', { className: 'am-card' },
           h(Section, { title: '召回参数' }),
           h('div', { className: 'am-grid two', style: { marginTop: 12 } },
             saveFields.recall.map(name => numberField(name, form, update, validation))),
           h('div', { className: 'am-actions' },
-            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存召回参数'))))
+            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'recall' ? '保存中…' : '保存召回参数'))))
     }
 
     function routeKey(route) {
@@ -446,7 +513,7 @@ window.__ModuleLoader__.load({
       const newAddress = !route && keys.length > 0 && form.modelBaseUrl !== data.settings.modelBaseUrl
       const confirmed = reuse?.confirmKeyReuse === form.modelBaseUrl
       const invalid = !route && (!form.modelBaseUrl?.trim() || !form.modelModel?.trim() || (newAddress && !confirmed))
-      return h('div', null,
+      return h('div', { className: 'am-split am-settings' },
         h('div', { className: 'am-card' },
           h(Section, { title: '整理模型', desc: '通过本机桥整理时，会话内容会发给所选模型。不会改变聊天模型。',
             right: h('button', { type: 'button', className: 'am-btn ghost', disabled: !!busy.catalog, onClick: reload }, busy.catalog ? '加载中…' : '刷新模型') }),
@@ -480,12 +547,12 @@ window.__ModuleLoader__.load({
               ? { confirmKeyReuse: form.modelBaseUrl, expectedKeyIds: keys.map(key => key.id) } : null) }),
             ` 我确认将已有的 ${keys.length} 个密钥用于新地址：${form.modelBaseUrl}`) : null,
           h('div', { className: 'am-actions' },
-            h('button', { type: 'button', className: 'am-btn primary', disabled: locked || missing || invalid || !changed, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存模型设置'),
+            h('button', { type: 'button', className: 'am-btn primary', disabled: locked || missing || invalid || !changed, onClick: () => onSave() }, busy.write === 'model' ? '保存中…' : '保存模型设置'),
             h('button', { type: 'button', className: 'am-btn', disabled: locked || missing || changed || (!route && !keys.length), onClick: onTestModel }, busy.model ? '测试中…' : '测试模型'),
             changed || conflict ? h('button', { type: 'button', className: 'am-btn ghost', disabled: !!busy.write, onClick: discardModel }, '撤销模型修改') : null,
             changed && !conflict ? h('span', { className: 'am-note' }, '保存后可测试') : null),
           testResult && !changed && !missing ? h('pre', { className: 'am-pre', role: 'status', style: { marginTop: 10 } }, testResult) : null),
-        route ? null : h('fieldset', { className: 'am-card am-section', disabled: changed || locked, style: { minWidth: 0, marginInline: 0 } },
+        route ? null : h('fieldset', { className: 'am-card', disabled: changed || locked, style: { minWidth: 0, marginInline: 0 } },
           h('legend', { className: 'am-row-title' }, '自定义 API 密钥'),
           h('div', { className: 'am-note' }, changed ? '保存模型设置后可管理密钥。' : '密钥只保存在本机，按列表顺序轮换。'),
           keys.length === 0
@@ -510,7 +577,7 @@ window.__ModuleLoader__.load({
     }
 
     function SettingsTab({ form, update, onSave, busy, discardPaths, onConnect, connection, connectionError, validation }) {
-      return h('div', null,
+      return h('div', { className: 'am-split am-settings' },
         h('div', { className: 'am-card' },
           h(Section, { title: '后端路径', desc: '换机器或换 venv 时改这里；保存后下一次召回立即使用新值。' }),
           h(Field, { label: 'mem 可执行文件', hint: 'Python venv 里的 mem；不是 mem-mcp' },
@@ -518,13 +585,13 @@ window.__ModuleLoader__.load({
           h(Field, { label: '记忆库目录', hint: '包含 MEMORY.md、.index/index.db、.state 的目录' },
             h('input', { className: 'am-input', value: form.store, onChange: (e) => update({ store: e.target.value }) })),
           h('div', { className: 'am-actions' },
-            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave('paths') }, busy.write === 'settings-set' ? '保存中…' : '保存路径'),
+            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave('paths') }, busy.write === 'paths' ? '保存中…' : '保存路径'),
             h('button', { type: 'button', className: 'am-btn', disabled: !!busy.write || !form.pathBase, onClick: discardPaths }, '撤销路径修改'),
             h('button', { type: 'button', className: 'am-btn', disabled: !!(busy.write || busy.connection || form.pathBase), onClick: onConnect }, busy.connection ? '测试中…' : '测试连接')),
           connectionError && !form.pathBase ? h('div', { className: 'am-notice am-error', role: 'alert' }, connectionError) :
             h('div', { className: 'am-note', role: 'status' }, form.pathBase ? '保存或撤销路径修改后可测试连接。'
               : busy.connection ? '正在检查命令和索引…' : connection || '测试连接只检查命令和索引，不会调用模型或写入记忆。')),
-        h('div', { className: 'am-card am-section' },
+        h('div', { className: 'am-card' },
           h(Section, { title: '文档与高级参数', desc: '文档地址会显示在“文档”页；高级参数一般不用改。' }),
           h(Field, { label: '文档地址' },
             h('input', { className: 'am-input', 'aria-label': '文档地址', value: form.docsUrl, onChange: (e) => update({ docsUrl: e.target.value }) })),
@@ -532,7 +599,7 @@ window.__ModuleLoader__.load({
             numberField('maxQueryChars', form, update, validation),
             numberField('dedupeTtlMs', form, update, validation)),
           h('div', { className: 'am-actions' },
-            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存设置'))))
+            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings' ? '保存中…' : '保存设置'))))
     }
 
     function DocsTab({ form, update, onSave, onOpenDocs, busy }) {
@@ -543,26 +610,26 @@ window.__ModuleLoader__.load({
         ['dsh-prime-memory', 'UI/自动召回的设计参考（MIT）', 'https://github.com/drscrewdriver/dsh-prime-memory'],
         ['DSH 插件文档', 'Host/Client 插件 API', 'https://github.com/deepseek-ai/dsh'],
       ]
-      return h('div', null,
+      return h('div', { className: 'am-split am-settings am-docs' },
         h('div', { className: 'am-card' },
           h(Section, { title: '文档地址', desc: '这个地址会作为插件里的“打开文档”入口。' }),
           h('div', { className: 'am-actions' },
             h('input', { className: 'am-input', 'aria-label': '文档地址', value: form.docsUrl, onChange: (e) => update({ docsUrl: e.target.value }) }),
-            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存'),
+            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'docs' ? '保存中…' : '保存'),
             h('button', { type: 'button', className: 'am-btn', onClick: onOpenDocs }, '打开'))),
-        h('div', { className: 'am-card am-section' },
+        h('div', { className: 'am-card' },
           h(Section, { title: '参考链接', desc: '代码只借鉴设计；许可证和来源写在 NOTICE/AGENTS。' }),
           links.map(([title, desc, url]) => h('div', { className: 'am-row', key: url },
             h('div', { className: 'am-row-main' },
               h('div', { className: 'am-row-title' }, h('a', { className: 'am-link', href: url, target: '_blank', rel: 'noreferrer' }, title)),
               h('div', { className: 'am-row-desc' }, desc)),
-            h('a', { className: 'am-link', href: url, target: '_blank', rel: 'noreferrer' }, '打开')))),
-        h('div', { className: 'am-card am-section' },
+            h('a', { className: 'am-link', href: url, target: '_blank', rel: 'noreferrer', 'aria-label': `打开：${title}` }, '打开')))),
+        h('div', { className: 'am-card' },
           h(Section, { title: '快速使用', desc: '插件安装后无需额外端口或 launchd；后台蒸馏仍由现有 worker 负责。' }),
           h('ol', { className: 'am-quickstart' },
             h('li', null, '在“设置”核对命令和记忆库目录。'),
             h('li', null, '在“召回”开启自动注入。'),
-            h('li', null, '在“概览”测试召回，或开始新一轮对话。'),
+            h('li', null, '在“概览”搜索长期记忆，或开始新一轮对话。'),
             h('li', null, '需要手动处理任务时，在“概览”点击“整理会话”。'))))
     }
 
@@ -627,7 +694,7 @@ window.__ModuleLoader__.load({
           health && Number.isFinite(health.elapsedMs)
             ? h('div', { className: 'am-note' }, `耗时 ${health.elapsedMs} ms`)
             : null),
-        health ? h('div', { className: 'am-grid am-section' },
+        health ? h('div', { className: 'am-grid am-section am-health-stats' },
           h(Stat, {
             label: '待确认提案',
             value: proposals ? proposals.count : '—',
@@ -653,7 +720,7 @@ window.__ModuleLoader__.load({
           groups.length === 0
             ? h('div', { className: 'am-empty' }, proposals ? '没有待确认的提案。' : '提案数据不可用，请重新体检。')
             : groups.map((group) => h('div', { key: group.kind, className: 'am-section' },
-              h('div', { className: 'am-section-title' }, `${proposalKindLabel(group.kind)} · ${group.count}`),
+              h('h4', { className: 'am-section-title' }, `${proposalKindLabel(group.kind)} · ${group.count}`),
               group.items.length === 0
                 ? h('div', { className: 'am-empty' }, '这次返回的样本里没有这一类。')
                 : group.items.map((item, index) => h('div', { className: 'am-row', key: item.id || `${group.kind}-${index}` },
@@ -728,13 +795,13 @@ window.__ModuleLoader__.load({
 
       // The ref closes the gap before React commits disabled controls. A forced
       // status refresh supersedes an older poll, including its catch/finally.
-      const request = useCallback(async (group, method, payload, accept, replace = false) => {
+      const request = useCallback(async (group, method, payload, accept, replace = false, action = method) => {
         const previous = requests.current[group]
         if (previous && !replace) return
         previous?.abort()
         const controller = new AbortController()
         requests.current[group] = controller
-        setBusy((state) => ({ ...state, [group]: method }))
+        setBusy((state) => ({ ...state, [group]: action }))
         const timeoutMs = { status: 10000, health: 95000, distill: 130000, 'test-model': 180000 }[method] ?? 20000
         const timer = setTimeout(() => controller.abort('timeout'), timeoutMs)
         controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
@@ -918,9 +985,10 @@ window.__ModuleLoader__.load({
           })
           setInvalid(current => Object.fromEntries(Object.entries(current).filter(([key]) => !Object.hasOwn(next, key))))
           setData((current) => current ? { ...current, settings: value.settings } : current)
-          flash('设置已保存')
+          const label = { model: '模型设置', paths: '路径', settings: '文档与高级参数', docs: '文档地址', recall: '召回参数' }[section] ?? '开关'
+          flash(`${label}已保存`)
           load()
-        })
+        }, false, typeof section === 'string' ? section : 'toggle')
       }, [request, flash, draft, load, tab, syncTarget, syncModel, conflict, reuse])
 
       function changeKey(method, payload) {
@@ -948,9 +1016,9 @@ window.__ModuleLoader__.load({
         setRecallResult(null)
         const { store, command } = data.settings
         return request('recall', 'recall', { query: query.trim(), expectedStore: store, expectedCommand: command }, ({ count, ids, elapsedMs, text }) => {
-          const hint = ids.length ? '' : count ? '。没有可注入的记忆，请检查筛选条件和字符预算。' : '。没有命中，请换个关键词或检查索引。'
+          const hint = ids.length ? '' : count ? '。候选均被过滤，请在“召回”页检查召回参数和字符预算。' : '。没有命中，请换个关键词或检查索引。'
           setRecallResult({
-            summary: `${count} 条候选，${ids.length} 条可注入 · ${elapsedMs} ms${hint}`,
+            summary: `召回预览 · ${count} 条候选，${ids.length} 条可注入 · ${elapsedMs} ms${hint}`,
             text: ids.length ? text : '',
           })
         })
@@ -1027,7 +1095,8 @@ window.__ModuleLoader__.load({
             statusError ?? h('progress', { 'aria-label': '读取记忆状态' })))
       }
 
-      const distillBlock = saveFields.model.some(key => Object.hasOwn(draft, key))
+      const distillBlock = draft.pathBase ? '路径尚未保存。请先在“设置”页保存或撤销路径修改。'
+        : saveFields.model.some(key => Object.hasOwn(draft, key))
         ? '模型设置尚未保存。请先在“模型”页保存或恢复原选择。'
         : distillDisabledReason(data, busy, errors.status)
       const feedback = (errors.distill || distillResult) ? h('div', {
@@ -1035,6 +1104,8 @@ window.__ModuleLoader__.load({
       }, errors.distill || distillResult,
       h('button', { type: 'button', className: 'am-btn ghost', onClick: clearDistillFeedback }, '关闭提示')) : null
       const active = tab
+      const showError = group => errors[group] ? h('div', { key: group, className: 'am-notice am-error', role: 'alert' }, errors[group],
+        h('button', { type: 'button', className: 'am-btn ghost', onClick: () => setErrors((state) => ({ ...state, [group]: '' })) }, '关闭提示')) : null
       return h('div', { className: 'am-root' },
         h('header', { className: 'am-heading' },
           h('div', { className: 'am-identity' },
@@ -1054,12 +1125,12 @@ window.__ModuleLoader__.load({
         statusError,
         h('div', { role: 'status' }, notice ? h('div', { className: `am-notice ${notice.error ? 'am-error' : ''}` }, notice.text) : null),
         active !== 'overview' ? feedback : null,
-        Object.entries(errors).map(([group, text]) => !['status', 'distill', 'connection'].includes(group) && text
-          ? h('div', { key: group, className: 'am-notice am-error', role: 'alert' }, text,
-            h('button', { type: 'button', className: 'am-btn ghost', onClick: () => setErrors((state) => ({ ...state, [group]: '' })) }, '关闭提示')) : null),
+        showError('write'),
+        active === 'model' ? ['model', 'catalog'].map(showError) : null,
+        active === 'health' ? showError('health') : null,
         active === 'overview' ? h(Overview, {
-          data, form, busy, distillBlock, feedback, onDistill: distill, onTestRecall: testRecall,
-          recallQuery: query, setRecallQuery: changeQuery, recallResult,
+          data, form, busy, searchId: validation.prefix + '-search', distillBlock, feedback, onDistill: distill, onTestRecall: testRecall,
+          recallQuery: query, setRecallQuery: changeQuery, recallResult, searchError: showError('recall'),
         }) : null,
         active === 'health' ? h(HealthTab, { health, loading: !!busy.health, onReload: loadHealth, onProposals: loadProposals }) : null,
         active === 'recall' ? h(RecallTab, { form, update, onSave: save, busy, validation }) : null,

@@ -13,7 +13,7 @@ jobs:
   test:
     name: Node ${{ matrix.node }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -25,9 +25,15 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
       - run: npm run check
       - run: npm test
         env:
           DSH_HOME: ${{ runner.temp }}/dsh-test
           AGENT_MEMORY_STORE: ${{ runner.temp }}/memory-test
-      - run: npm pack --dry-run --ignore-scripts
+      - name: Verify the package contains the release addon
+        run: |
+          npm pack --dry-run --ignore-scripts --json > "$RUNNER_TEMP/package-contents.json"
+          node -e 'const files = require(process.argv[1])[0].files; if (!files.some(f => f.path === `native/${process.platform}-${process.arch}.node`)) throw Error("native addon missing")' "$RUNNER_TEMP/package-contents.json"

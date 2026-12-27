@@ -1,8 +1,8 @@
 {
   "name": "@local/agent-memory-mcp",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
-  "description": "DSH memory bundle: automatic recall plus a settings/status panel for a local agent-memory store.",
+  "description": "DSH memory bundle: Rust-powered recall, model bridge and a searchable local memory dashboard.",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -14,6 +14,12 @@
     "index.js",
     "client.js",
     "lib",
+    "native/*.node",
+    "src",
+    "build.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    "scripts/build.mjs",
     "cordis.patch.yml",
     "locale",
     "docs",
@@ -32,8 +38,11 @@
     }
   },
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "pretest": "npm run build",
     "test": "node --test",
-    "check": "node --check index.js && node --check client.js && node --check lib/query.js && node --check lib/recall.js && node --check lib/settings.js && node --check lib/request-body.js && node --check lib/rpc.js && node --check lib/bridge.js && node --check lib/model-client.js && node --check lib/dsh-model.js"
+    "check": "node --check index.js && node --check client.js && node --check scripts/build.mjs && node --check lib/native.js && node --check lib/query.js && node --check lib/recall.js && node --check lib/settings.js && node --check lib/request-body.js && node --check lib/rpc.js && node --check lib/bridge.js && node --check lib/model-client.js && node --check lib/dsh-model.js"
   },
   "engines": {
     "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1",

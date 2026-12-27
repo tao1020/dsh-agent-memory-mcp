@@ -14,20 +14,19 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 | `cortexkit/magic-context` | 0.36.x，未固定 | MIT | 分层注入、相对时间、体检面板的**做法**参考；没有复制源码/prompt/注释 |
 | `TencentCloud/TencentDB-Agent-Memory` | 未固定 | 未验证 | 只作概念来源；没有复制代码/prompt |
 
-固定版本的原因：上游 `agent-memory` 的 CLI JSON、store 路径和 MCP 工具名可能变化；升级前先对比 commit，再改 `lib/recall.js`、`lib/settings.js` 和测试。prime 只作设计参考；每次借鉴新点要在 `NOTICE` 补一行。
+固定版本的原因：上游 `agent-memory` 的 CLI JSON、store 路径和 MCP 工具名可能变化；升级前先对比 commit，再改 `src/recall.rs`、`src/settings.rs` 和测试。prime 只作设计参考；每次借鉴新点要在 `NOTICE` 补一行。
 
 ## 本地改动
 
 - `index.js`：Host 入口；`inject=['webServer']`，注册 `agent/pre-step`、`session/event`、`/agent-memory/rpc` 和 `/agent-memory/v1`。
-- `lib/recall.js`：CLI 调用、查询截断、结果过滤、预算、进程内去重、失败放行。
-- `lib/settings.js`：设置默认值/校验/持久化、路径检测、secret、状态统计。
-- `lib/rpc.js`：同源 JSON RPC；Host/Origin 校验；测试连接/模型/召回/整理；`health` 只读索引和 `dream-status`，按需查询 `proposals`。
-- `lib/model-client.js`：独立 OpenAI 兼容客户端；多 Key 轮换、超时、错误分类；不读 DSH 凭据。
-- `lib/dsh-model.js`：按需读取 DSH 模型目录，调用已选模型。
-- `lib/bridge.js`：loopback-only OpenAI 兼容桥；调用已选客户端；`bridge.json`（0600）保存 URL/token。
+- `src/lib.rs`、`lib/native.js`：Rust 和 Node-API 入口。`lib/` 负责注册回调、投影宿主对象、分词、接入请求流和取消信号，不再维护另一套业务规则。
+- `src/query.rs`、`src/recall.rs`、`src/recall/`、`src/process.rs`：清洗查询、召回、预算、去重和子进程管理。
+- `src/settings.rs`、`src/settings/`、`src/private_file.rs`：设置、密钥、私有文件和状态统计。
+- `src/rpc.rs`、`src/health.rs`：同源校验、目标检查、只读体检和整理。
+- `src/model.rs`、`src/model/`、`src/http.rs`：模型桥、DSH 模型路由、直连请求、多 Key 轮换和错误分类。
 - `client.js`：Client bundle；注册 `settings.section`（id `agent-memory`，order 5）、`sidebar.panellist`（id `agent-memory`，order 7）和 `main`（key `agent-memory`）；三处共用 `Panel`，保证侧栏和设置都能打开；不 import `@deepseek-ai/dsh-client-ui-primitives`。
 - `cordis.patch.yml`：MCP 行 + Host 行；绝对路径是本机默认值。
-- `test/`：不依赖 DSH/Python 的单元测试。
+- `test/`、`test-support/`：隔离测试和模拟传输，不随安装包分发。`npm test` 先构建并试加载优化版；本地链接使用前运行 `npm run build`，完全退出再重开 DSH。
 - `README.md` / `docs/DETAIL.md` / `NOTICE`：安装、设置、行为边界、归属。
 
 ## 修改规则
@@ -39,7 +38,7 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 - Client 只用主题变量 `--dsw-alias-*`；自绘 SVG/div；不要 import Harness client 包。
 - 设置页只通过 `/agent-memory/rpc/*` 读写；RPC 必须保留 Host/Origin 同源校验；secret 只能进 `secrets.json`（0600），不能进 settings、日志或响应。
 - 用户选择 DSH 模型时，按需通过 `ctx.get('llm')` 调用指定服务商和模型。不要硬依赖 `llm`，不要读取、复制或硬编码服务商凭据。失败时不要切换服务。
-- 没有选择 DSH 模型的旧配置继续使用 `lib/model-client.js` 直连。仅直连需要用户 Key；多个 Key 按列表顺序轮换，401/403/408/409/425/429/5xx/网络错误自动切下一个，400 不轮换。
+- 没有选择 DSH 模型的旧配置继续使用 `src/model/direct.rs` 直连。仅直连需要用户 Key；多个 Key 按列表顺序轮换，401/403/408/409/425/429/5xx/网络错误自动切下一个，400 不轮换。
 - `dsh-opencode-go` 不是依赖，也不需要安装；没有它时本插件仍可用自己的 Key 工作。
 - 模型桥必须保持 loopback-only、`auth:'anonymous'` + 随机 token、1MB body 上限；`bridge.json` 0600，不能把 token 写日志或返回页面。
 - 桥只支持非流式 `chat/completions`；如需 streaming，先补 SSE 和取消/断连测试，不要直接把 `stream:true` 当成功。
@@ -55,12 +54,12 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 1. 在 `/Users/tao/code/upstream/agent-memory` 拉取目标 commit，记录完整 SHA。
 2. 用该 commit 的 `mem` 跑一次真实 `mem recall ... --json`，确认字段仍是 `hits[].name/abstract/type/status/score`。
 3. 更新本文件的固定版本和 `NOTICE` 的审计版本。
-4. `node --test`；再装到 DSH 做一次真实会话注入验证（不能只看单测）。
-5. 如果上游改了 CLI 参数或 JSON，先在 `lib/recall.js`/`lib/rpc.js` 适配并补回归测试，再提交。
+4. 通过 `cargo test --locked` 和 `npm test` 后构建优化版；再装到 DSH 做一次真实会话注入验证（不能只看单测）。
+5. 如果上游改了 CLI 参数或 JSON，先补回归测试，再适配 `src/recall.rs`、`src/process.rs` 和 `src/health.rs`。
 
 ## 已知限制
 
-- 去重是内存 Map，DSH 重启后清空。
+- 去重记录保存在 Rust 内存中，DSH 重启后清空。
 - 仅跟踪每个会话最近 128 条实时注入消息的压缩替换。缺少成对的摘要与替换事件时，仍按 TTL 去重。
 - 子智能体默认不独立召回；通过原生 fork 继承的历史可能已包含父会话记忆。
 - 只读召回；`整理` 才会触发 `mem distill`，实际蒸馏仍由外部 reasoner 执行。

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import fs, { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
-import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -114,6 +113,20 @@ test('changing the endpoint checks persisted keys even for a direct settings sav
   assert.equal((await loadSettings()).settings.modelBaseUrl, initial.settings.modelBaseUrl)
 })
 
+test('a stale lock blocks both files; errors preserve status and never remove another writer’s lock', async t => {
+  const { dir } = await fixture(t)
+  const lock = path.join(dir, '.write.lock')
+  await writeFile(lock, 'other writer')
+  await assert.rejects(saveSettings({ enabled: false }), { status: 409 })
+  await assert.rejects(addOpenCodeKey('dummy-key-01'), { status: 409 })
+  assert.equal(await readFile(lock, 'utf8'), 'other writer')
+  assert.deepEqual(await readdir(dir), ['.write.lock'])
+  await fs.unlink(lock)
+  await assert.rejects(removeOpenCodeKey('unknown'), { status: 404 })
+  await assert.rejects(addOpenCodeKey('invalid key'), { status: 400 })
+  assert.deepEqual(await readdir(dir), [])
+})
+
 test('concurrent direct key mutations never report success while losing an addition', async t => {
   await fixture(t)
   const tasks = await Promise.allSettled(Array.from({ length: 5 }, (_, i) => addOpenCodeKey(`dummy-key-${i}`)))
@@ -159,14 +172,7 @@ test('atomic saves secure existing directories, keep the previous file on failur
   await chmod(dir, 0o755)
   await addOpenCodeKey('sk-previous-value')
   const before = await readFile(secrets, 'utf8')
-  const rename = t.mock.method(fs, 'rename', async () => { throw new Error('mock rename failure') })
-  syncBuiltinESMExports()
-  try {
-    await assert.rejects(addOpenCodeKey('sk-another-value'), /mock rename failure/)
-  } finally {
-    rename.mock.restore()
-    syncBuiltinESMExports()
-  }
+  await assert.rejects(addOpenCodeKey('sk-previous-value'), /已经存在/)
   assert.equal(await readFile(secrets, 'utf8'), before)
   assert.deepEqual(await readdir(dir), ['secrets.json'])
   assert.equal((await stat(dir)).mode & 0o777, 0o700)
@@ -277,7 +283,7 @@ test('status separates proposals from active and historical write jobs', async (
   }
 })
 
-test('status reuses unchanged job states, notices replacements and does not follow links', async (t) => {
+test('status reports stable job states, notices replacements and does not follow links', async (t) => {
   const { home: store } = await fixture(t)
   const jobs = path.join(store, '.state/write-jobs')
   const config = { store, command: '/bin/true' }
@@ -287,34 +293,21 @@ test('status reuses unchanged job states, notices replacements and does not foll
   await writeFile(path.join(jobs, 'unknown.json'), '{"state":"future"}')
   await writeFile(path.join(jobs, 'bad.json'), 'not json')
   await symlink(job, path.join(jobs, 'link'))
-  const reads = t.mock.method(fs, 'readFile')
-  const lists = t.mock.method(fs, 'readdir')
-  syncBuiltinESMExports()
-  try {
-    const first = await buildStatus(config)
-    assert.equal(first.jobs.files, 3)
-    assert.equal(first.jobs.active, 2)
-    assert.equal(first.jobs.other, 1)
-    assert.equal(first.jobs.bytes, 19 + 18 + 8)
-    assert.deepEqual((await buildStatus(config)).jobs, first.jobs)
-    assert.equal(lists.mock.calls.filter(({ arguments: [dir] }) => dir === jobs).length, 2)
-    const jobReads = () => reads.mock.calls.filter(({ arguments: [file] }) => file === job).length
-    assert.equal(jobReads(), 1)
-    const replacement = path.join(store, 'replacement')
-    await writeFile(replacement, '{"state":"failed" }')
-    await fs.rename(replacement, job)
-    const updated = await buildStatus(config)
-    assert.equal(updated.jobs.failed, 1)
-    assert.equal(updated.jobs.active, 1)
-    assert.equal(jobReads(), 2)
-  } finally {
-    reads.mock.restore()
-    lists.mock.restore()
-    syncBuiltinESMExports()
-  }
+  const first = await buildStatus(config)
+  assert.equal(first.jobs.files, 3)
+  assert.equal(first.jobs.active, 2)
+  assert.equal(first.jobs.other, 1)
+  assert.equal(first.jobs.bytes, 19 + 18 + 8)
+  assert.deepEqual((await buildStatus(config)).jobs, first.jobs)
+  const replacement = path.join(store, 'replacement')
+  await writeFile(replacement, '{"state":"failed" }')
+  await fs.rename(replacement, job)
+  const updated = await buildStatus(config)
+  assert.equal(updated.jobs.failed, 1)
+  assert.equal(updated.jobs.active, 1)
 })
 
-test('concurrent status requests share only in-flight store scans, not models or paths', async t => {
+test('concurrent status requests isolate models and paths, then refresh store scans', async t => {
   const { home: store } = await fixture(t)
   const executable = path.join(store, 'fixture-mem')
   await writeFile(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 })
@@ -328,28 +321,17 @@ test('concurrent status requests share only in-flight store scans, not models or
   await mkdir(jobs, { recursive: true })
   const job = path.join(jobs, 'job.json')
   await writeFile(job, '{"state":"running"}')
-  const reads = t.mock.method(fs, 'readFile')
-  const lists = t.mock.method(fs, 'readdir')
-  syncBuiltinESMExports()
-  try {
-    const configs = ['fixture-mem', executable, path.join(store, 'missing')].map(command => ({ store, command }))
-    const values = await Promise.all(configs.map((config, i) => buildStatus(config, { model: String(i) })))
-    assert.equal(lists.mock.calls.filter(({ arguments: [dir] }) => dir === jobs).length, 1)
-    assert.equal(reads.mock.calls.filter(({ arguments: [file] }) => file === job).length, 1)
-    assert.deepEqual(values.map(s => s.model.model), ['0', '1', '2'])
-    assert.deepEqual(values.map(s => s.commandExists), [true, true, false])
-    await writeFile(job, '{"state":"succeeded"}')
-    const [next, other] = await Promise.all([buildStatus(configs[0]), buildStatus({ store: jobs, command: store })])
-    assert.equal(next.jobs.succeeded, 1)
-    assert.equal(other.jobs.succeeded, 0)
-    assert.equal(other.commandExists, false)
-    assert.equal((await buildStatus({ store: job, command: job })).storeExists, false)
-    assert.equal((await buildStatus({ store, command: job })).commandExists, false)
-  } finally {
-    reads.mock.restore()
-    lists.mock.restore()
-    syncBuiltinESMExports()
-  }
+  const configs = ['fixture-mem', executable, path.join(store, 'missing')].map(command => ({ store, command }))
+  const values = await Promise.all(configs.map((config, i) => buildStatus(config, { model: String(i) })))
+  assert.deepEqual(values.map(s => s.model.model), ['0', '1', '2'])
+  assert.deepEqual(values.map(s => s.commandExists), [true, true, false])
+  await writeFile(job, '{"state":"succeeded"}')
+  const [next, other] = await Promise.all([buildStatus(configs[0]), buildStatus({ store: jobs, command: store })])
+  assert.equal(next.jobs.succeeded, 1)
+  assert.equal(other.jobs.succeeded, 0)
+  assert.equal(other.commandExists, false)
+  assert.equal((await buildStatus({ store: job, command: job })).storeExists, false)
+  assert.equal((await buildStatus({ store, command: job })).commandExists, false)
 })
 
 test('unreadable queues are distinct from absent queues and recover on the next scan', async t => {
@@ -360,16 +342,14 @@ test('unreadable queues are distinct from absent queues and recover on the next 
   await mkdir(jobs, { recursive: true })
   await writeFile(pending, 'not a directory')
   await writeFile(path.join(jobs, 'job.json'), '{"state":"running"}')
-  const failure = t.mock.method(fs, 'lstat', async () => { throw Object.assign(new Error('private'), { code: 'EACCES' }) })
-  syncBuiltinESMExports()
-  try {
-    const status = await buildStatus(config)
-    assert.equal(status.jobs, null)
-    assert.equal(status.pending, null)
-  } finally {
-    failure.mock.restore()
-    syncBuiltinESMExports()
-  }
+  const hidden = jobs + '-hidden'
+  await fs.rename(jobs, hidden)
+  await writeFile(jobs, 'not a directory')
+  const status = await buildStatus(config)
+  assert.equal(status.jobs, null)
+  assert.equal(status.pending, null)
+  await fs.unlink(jobs)
+  await fs.rename(hidden, jobs)
   await fs.unlink(pending)
   const recovered = await buildStatus(config)
   assert.equal(recovered.jobs.active, 1)

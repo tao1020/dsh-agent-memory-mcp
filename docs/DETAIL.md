@@ -3,6 +3,8 @@
 ## 结构
 
 - **Host**（`index.js`）：注册 `agent/pre-step`、`session/event`、`/agent-memory/rpc` 和 `/agent-memory/v1`。
+- **Rust 核心**（`src/lib.rs`）：通过 Node-API 8 在 Host 进程内运行。负责查询策略、去重、子进程、只读 SQLite 查询、配置与密钥、请求校验和模型调用策略。不增加常驻进程或端口。
+- **JavaScript 接入层**（`lib/`）：只把本次操作需要的字段传给 Rust。宿主消息、会话对象、`Intl.Segmenter`、请求流、`AbortSignal` 和 DSH 模型回调留在 JavaScript。每个召回监听器使用独立的 Rust 状态，每次异步调用使用独立的取消信号。
 - **MCP**（`cordis.patch.yml` 的第一行）：启动 `mem-mcp`，提供 9 个记忆工具。
 - **Client**（`client.js`）：注册 `settings.section`（id `agent-memory`，order 5）、`sidebar.panellist`（id `agent-memory`，order 7）和 `main`（key `agent-memory`）。
 - **Python kernel**：`mem` / `mem-mcp`，不在本仓库。
@@ -37,7 +39,7 @@
 
 ## 设置页
 
-Client 通过 `POST /agent-memory/rpc/<method>` 访问 Host：
+“概览”先显示搜索框和结果，再显示队列和历史任务。路径默认折叠。布局跟随面板可用宽度切换，窄栏不依赖浏览器窗口宽度。Client 通过 `POST /agent-memory/rpc/<method>` 访问 Host：
 
 | 方法 | 用途 |
 |---|---|
@@ -62,10 +64,11 @@ RPC 只允许本机 Host 和同源 Origin，不额外开端口。RPC 和模型�
 ## 模型
 
 - DSH 模型：打开模型页或点击“刷新模型”时，Host 查询 `modelController.catalog()`。设置只记录 `dshRoute` 中的服务商和模型 ID。测试与手动整理会核对 `expectedRoute`。插件用 `llm.prepareCall()` 调用所选模型，遇到错误、中断或缺失模型时停止，不会切换服务。只返回完整的正文。
-- 自定义 API：`dshRoute` 为空时，`lib/model-client.js` 直连用户配置的地址。以下地址和密钥只用于这种模式。
+- 自定义 API：`dshRoute` 为空时，`src/model/direct.rs` 决定轮换顺序，`src/http.rs` 通过 `reqwest` 和 `rustls` 访问用户配置的地址。支持 `NODE_EXTRA_CA_CERTS`，拒绝重定向。以下地址和密钥只用于这种模式。
 - 默认端点：`https://opencode.ai/inference/go/openai/v1`；默认模型 `deepseek-v4.1-flash`。用户可在设置里改 Base URL/模型。
 - Key：最多 20 个，按列表顺序轮换。遇到 401、403、408、409、425、429、5xx 或网络错误时尝试下一个；遇到 400 则停止。直连请求总计最多等待 5 分钟。配置多个 Key 时，每个最多等待 150 秒。调用方可以提前取消。
 - 桥：Host 在 `webServer` 注册 `/agent-memory/v1/chat/completions`，`auth:'anonymous'`，但 handler 自己只接受 loopback + `Authorization: Bearer <token>`；token 每次 apply 随机生成，写入 `~/.dsh/agent-memory/bridge.json`（0600）。
+- 桥文件归属：macOS 和 Linux 上，发布和清理共用父目录锁。旧实例必须在锁内重新核对地址和令牌，不能删除新实例发布的桥文件。
 - 模型名：本机桥使用已保存的模型，不允许外部请求覆盖。绕过桥的外部进程不受此设置控制。
 - 请求：`messages` 里的 system/developer 合并为 `system`，其余文本合并成一条 user 消息；支持 `max_tokens`/`temperature`；`stream:true` 返回 400。
 - 响应：自定义 API 的解压后响应体和 DSH 模型累计正文分别以 4 MiB 为上限。自定义 API 在正文、模型名或结束原因中原样返回已配置的密钥时，插件拒绝该响应，不换密钥重试。取消直连请求时，插件同时停止读取响应流。
@@ -89,14 +92,11 @@ RPC 只允许本机 Host 和同源 Origin，不额外开端口。RPC 和模型�
 
 ## 验证
 
-```bash
-npm run check
-node --test
-```
+按 [开发步骤](../README.md#开发) 检查代码。测试用临时目录、模拟命令和本机回环 HTTP 服务，不需要真实记忆或服务商密钥。`npm test` 先构建并试加载优化版，再运行 `node --test`。
 
 安装到 DSH 后：
 
-1. 设置 → 记忆，确认路径和开关；
+1. 完全退出再重开 DSH。在侧栏和设置中分别打开“记忆”，确认路径和开关。在窄栏、宽栏和深浅主题下检查搜索、结果、队列和错误提示；
 2. 新开一轮与已有记忆相关的问题，会话出现 `<relevant-memories>`；
 3. 下一轮同一记忆不再出现；
 4. 问无关问题，确认不硬塞；
