@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -93,8 +94,8 @@ async function withHandler(settings, run) {
   process.env.DSH_HOME = home
   try {
     let handler
-    registerRpc(fakeCtx((value) => { handler = value }), { settings, keys: [], modelClient: null })
-    await run(handler)
+    const dispose = registerRpc(fakeCtx((value) => { handler = value }), { settings, keys: [], modelClient: null })
+    try { await run(handler) } finally { await dispose() }
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
@@ -393,16 +394,62 @@ test('RPC rejects a remote peer and a protocol mismatch even with a local Host h
   })
 })
 
+test('RPC stops reading an incomplete upload on shutdown and can return 413 without destroying the socket', async () => {
+  let handler
+  const dispose = registerRpc(fakeCtx(fn => { handler = fn }), { settings: normalizeSettings(), keys: [] })
+  const req = fakeRequest({})
+  function upload() {
+    return Object.assign(new Readable({ read() {} }), { headers: req.headers, method: req.method, url: '/agent-memory/rpc/settings-get' })
+  }
+  const big = upload(), largeResponse = fakeResponse()
+  big.push(Buffer.alloc(1024 * 1024 + 1))
+  await handler(big, largeResponse)
+  assert.equal(largeResponse.state.status, 413)
+  assert.equal(big.destroyed, false)
+  big.push(null)
+  const partial = upload(), res = fakeResponse()
+  const task = handler(partial, res)
+  partial.push('{')
+  await new Promise(setImmediate)
+  await dispose()
+  await new Promise(setImmediate)
+  const beforeEnd = res.state.status
+  partial.push(null)
+  await task
+  assert.equal(beforeEnd, 503)
+})
+
 test('a custom endpoint change requires confirmation before reusing keys', async () => {
   const settings = normalizeSettings({ modelBaseUrl: 'https://a.test' })
   await withHandler(settings, async handler => {
-    assert.equal((await request(handler, 'key-add', { key: 'dummy-key-01' })).ok, true)
+    const first = await request(handler, 'key-add', { key: 'dummy-key-01' })
+    assert.equal(first.ok, true)
     const change = { settings: { modelBaseUrl: 'https://b.test' } }
     assert.equal((await request(handler, 'settings-set', change)).status, 409)
-    assert.equal((await request(handler, 'settings-set', { ...change, confirmKeyReuse: 'https://b.test' })).ok, true)
+    const confirmed = { ...change, confirmKeyReuse: 'https://b.test' }
+    assert.equal((await request(handler, 'settings-set', confirmed)).status, 409)
+    assert.equal((await request(handler, 'settings-set', { ...confirmed, expectedKeyIds: first.value.keys.map(k => k.id) })).ok, true)
     const stale = { expectedRoute: { baseUrl: 'https://a.test', model: settings.modelModel } }
     assert.equal((await request(handler, 'test-model', stale)).status, 409)
     assert.equal((await request(handler, 'distill', stale)).status, 409)
+  })
+})
+
+test('a reuse confirmation cannot transfer a replaced key from a second window', async () => {
+  const settings = normalizeSettings({ modelBaseUrl: 'https://a.test' })
+  await withHandler(settings, async handler => {
+    const first = await request(handler, 'key-add', { key: 'dummy-key-01' })
+    const change = {
+      settings: { modelBaseUrl: 'https://b.test' }, confirmKeyReuse: 'https://b.test',
+      expectedRoute: { baseUrl: 'https://a.test', model: settings.modelModel },
+      expectedKeyIds: first.value.keys.map(k => k.id),
+    }
+    await request(handler, 'key-remove', { id: change.expectedKeyIds[0] })
+    const second = await request(handler, 'key-add', { key: 'dummy-key-02' })
+    assert.equal((await request(handler, 'settings-set', change)).status, 409)
+    assert.equal(settings.modelBaseUrl, 'https://a.test')
+    change.expectedKeyIds = second.value.keys.map(k => k.id)
+    assert.equal((await request(handler, 'settings-set', change)).ok, true)
   })
 })
 
@@ -451,6 +498,64 @@ test('shutdown interrupts a pending distill preflight before starting the worker
   gate.resolve([{ id: 'local' }])
   assert.equal((await task).ok, false)
   assert.equal(checkedBridge, false)
+})
+
+test('shutdown cancels model validation and queued writes before they reach disk', async () => {
+  const settings = normalizeSettings({ command: '/bin/true' })
+  await withHandler(settings, async reader => {
+    const started = Promise.withResolvers()
+    const gate = Promise.withResolvers()
+    let handler
+    const dispose = registerRpc(fakeCtx(fn => { handler = fn }), {
+      settings, keys: [], getLlm: () => ({ prepareCall() {}, listModels() { started.resolve(); return gate.promise } }),
+    })
+    const route = { provider: 'offline', model: 'local' }
+    const save = request(handler, 'settings-set', { settings: { dshRoute: route } })
+    await started.promise
+    const add = request(handler, 'key-add', { key: 'fixture-value' })
+    await new Promise(setImmediate)
+    await dispose()
+    gate.resolve([{ id: 'local' }])
+    for (const result of await Promise.all([save, add, request(handler, 'settings-set', { settings: { enabled: false } })])) {
+      assert.equal(result.ok, false)
+    }
+    assert.equal(settings.enabled, true)
+    assert.equal(settings.dshRoute, null)
+    assert.equal((await request(reader, 'key-add', { key: 'fixture-value' })).ok, true)
+  })
+})
+
+test('health and connection checks reject a different displayed target, even during shared health work', async () => {
+  const settings = normalizeSettings({ command: '/bin/true', store: '/new' })
+  await withHandler(settings, async handler => {
+    const first = request(handler, 'health', { quick: true })
+    for (const method of ['health', 'test-connection']) {
+      const stale = await request(handler, method, { quick: true, expectedStore: '/old', expectedCommand: settings.command })
+      assert.equal(stale.status, 409)
+    }
+    assert.equal((await first).ok, true)
+  })
+})
+
+test('a target change during a health or connection check suppresses the old result', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-memory-target-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const command = await fakeMemScript(home)
+  const store = path.join(home, 'store')
+  for (const method of ['health', 'test-connection']) {
+    const settings = normalizeSettings({ command, store })
+    await withHandler(settings, async handler => {
+      const req = fakeRequest({ expectedStore: store, expectedCommand: command }, { url: `/agent-memory/rpc/${method}` })
+      const res = fakeResponse()
+      const task = handler(req, res)
+      // The body is admitted, but the real fixture subprocess has not exited.
+      await once(req, 'end')
+      settings.store = '/another-store'
+      await task
+      assert.equal(res.state.status, 409)
+      assert.doesNotMatch(res.state.body, /abstracts overlap|"summary"/)
+    })
+  }
 })
 
 test('an active distill prevents switching targets, adding keys and double submits', async t => {

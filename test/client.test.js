@@ -124,15 +124,16 @@ test('client bundle injects panel styles as soon as it applies', async () => {
 
 // Exercise the registered Panel's callbacks with isolated hook storage and a
 // manual clock. No DOM, real timers, network or Host settings are involved.
-async function panel(rpc) {
+async function panel(rpc, document) {
   const slots = []
   const effects = []
   let cursor, tick
   const module = await loadModule({
     setInterval(fn, ms) { assert.equal(ms, 20000); tick = fn; return 1 },
     clearInterval() { tick = null },
-    setTimeout() { return 1 }, clearTimeout() {}, URL, AbortController,
+    setTimeout() { return 1 }, clearTimeout() {}, URL, AbortController, document,
   }, {
+    useId: () => 'fixture-panel',
     useCallback: (fn) => fn,
     useRef(value) { return slots[cursor++] ??= { current: value } },
     useEffect(fn) { effects.push(fn) },
@@ -216,6 +217,151 @@ test('duplicate writes are ignored and a late poll cannot undo a successful save
   await poll
   assert.equal(writes.length, 1)
   assert.equal(ui.page().props.form.enabled, false)
+})
+
+test('a background page skips status scans and catches up on return without leaking a listener', async () => {
+  const doc = Object.assign(new EventTarget(), { hidden: false })
+  let calls = 0
+  const ui = await panel(() => { calls++; return snapshot() }, doc)
+  assert.equal(calls, 1)
+  doc.hidden = true
+  doc.dispatchEvent(new Event('visibilitychange'))
+  await ui.poll()
+  assert.equal(calls, 1)
+  doc.hidden = false
+  doc.dispatchEvent(new Event('visibilitychange'))
+  await new Promise(setImmediate)
+  assert.equal(calls, 2)
+  ui.dispose()
+  doc.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(calls, 2)
+})
+
+test('invalid numeric drafts stay editable, are described inline and never reach a save', async () => {
+  const sent = []
+  const ui = await panel((method, payload) => {
+    if (method === 'settings-set') sent.push(payload.settings)
+    return snapshot({ maxItems: 3, dedupeTtlMs: 60000 })
+  })
+  for (const [tab, key, bad, valid] of [['召回', 'maxItems', '6', '4'], ['设置', 'dedupeTtlMs', '-1', '0']]) {
+    ui.select(tab)
+    const before = sent.length
+    for (const value of ['', '1.5', bad]) {
+      ui.page().props.update({ [key]: value })
+      await ui.page().props.onSave()
+      assert.equal(sent.length, before)
+      const input = pageElements(ui).find(node => node.type === 'input' && node.props.name === key)
+      assert.equal(input.props['aria-invalid'], true)
+      let focused = false
+      const focusInput = { focus() { focused = true } }
+      input.props.ref(focusInput)
+      assert.equal(focused, true)
+      const field = pageElements(ui).find(node => node.props.error)
+      assert.equal(field.props.errorId, input.props['aria-describedby'])
+      assert.ok(elements(field.type(field.props)).some(el => el.props.id === field.props.errorId && el.props.role === 'alert'))
+    }
+    ui.page().props.update({ [key]: valid })
+    assert.ok(!pageElements(ui).some(node => node.props['aria-invalid']))
+    await ui.page().props.onSave()
+    assert.equal(Number(sent.at(-1)[key]), Number(valid))
+  }
+  ui.dispose()
+})
+
+test('a model draft cannot silently adopt a different saved endpoint on refresh', async () => {
+  let current = snapshot({ modelBaseUrl: 'https://one.test', modelModel: 'one' })
+  const writes = []
+  const ui = await panel((method, payload) => {
+    if (method === 'models') return { groups: [] }
+    if (method === 'settings-set') writes.push(payload)
+    return current
+  })
+  ui.select('模型')
+  ui.page().props.update({ modelModel: 'new-model' })
+  current = snapshot({ modelBaseUrl: 'https://two.test', modelModel: 'two' })
+  await ui.poll()
+  const button = label => pageElements(ui).find(node => node.children?.includes(label))
+  assert.equal(button('保存模型设置').props.disabled, true)
+  assert.match(pageText(ui), /模型.*变更/)
+  await ui.page().props.onSave('model')
+  assert.equal(writes.length, 0)
+  button('撤销模型修改').props.onClick()
+  assert.equal(ui.page().props.form.modelModel, 'two')
+  ui.page().props.update({ modelModel: 'second-edit' })
+  await ui.page().props.onSave('model')
+  assert.equal(writes[0].expectedRoute.baseUrl, 'https://two.test')
+  assert.equal(writes[0].expectedRoute.model, 'two')
+  ui.dispose()
+})
+
+test('switching to DSH elsewhere does not hide an unfinished custom API draft', async () => {
+  let current = snapshot({ modelBaseUrl: 'https://one.test', modelModel: 'old' })
+  const ui = await panel(method => method === 'models' ? { groups: [] } : current)
+  ui.select('模型')
+  ui.page().props.update({ modelBaseUrl: 'https://draft.test' })
+  current = snapshot({ dshRoute: { provider: 'provider', model: 'saved' } })
+  await ui.poll()
+  const draft = pageElements(ui).find(node => node.props.value === 'https://draft.test')
+  assert.equal(draft?.props.readOnly, true)
+  assert.ok(!draft.props.disabled)
+  assert.match(pageText(ui), /provider.*saved/)
+  ui.page().props.discardModel()
+  assert.equal(ui.page().props.form.dshRoute.model, 'saved')
+  ui.dispose()
+})
+
+test('connection failures stay near the button and are cleared on retry', async () => {
+  let attempts = 0
+  const retry = Promise.withResolvers()
+  const ui = await panel(method => {
+    if (method === 'status') return snapshot()
+    if (!attempts++) throw new Error('private CLI error')
+    return retry.promise
+  })
+  ui.select('设置')
+  await ui.page().props.onConnect()
+  assert.match(pageText(ui), /连接测试失败/)
+  assert.doesNotMatch(pageText(ui), /private CLI error/)
+  ui.select('概览')
+  assert.ok(!elements(ui.read()).some(node => node.props.role === 'alert'))
+  ui.select('设置')
+  const task = ui.page().props.onConnect()
+  assert.doesNotMatch(pageText(ui), /连接测试失败/)
+  retry.resolve({ elapsedMs: 1, summary: { active: 0 } })
+  await task
+  assert.match(pageText(ui), /有效记忆 0 条/)
+  ui.dispose()
+})
+
+test('connection test and both health modes use the saved target; changing it clears the result', async () => {
+  let current = snapshot()
+  const requests = []
+  const ui = await panel((method, payload) => {
+    if (method === 'status') return current
+    requests.push({ method, ...payload })
+    if (method === 'test-connection') return { elapsedMs: 7, summary: { total: 6, active: 4, invalid: 2 } }
+    return { quick: payload.quick }
+  })
+  ui.select('设置')
+  const button = () => pageElements(ui).find(node => node.children?.includes('测试连接'))
+  await button().props.onClick()
+  assert.match(pageText(ui), /4 条.*7 ms/)
+  ui.page().props.update({ store: '/draft' })
+  assert.equal(button().props.disabled, true)
+  ui.select('体检')
+  await ui.page().props.onReload()
+  await ui.page().props.onProposals()
+  assert.deepEqual(requests.map(r => r.method), ['test-connection', 'health', 'health'])
+  for (const r of requests) {
+    assert.equal(r.expectedStore, '/store')
+    assert.equal(r.expectedCommand, 'mem')
+  }
+  current = snapshot({ store: '/other' })
+  await ui.poll()
+  ui.select('设置')
+  ui.page().props.discardPaths()
+  assert.doesNotMatch(pageText(ui), /4 条.*7 ms/)
+  ui.dispose()
 })
 
 function elements(node) {
@@ -332,6 +478,29 @@ test('a provider change on poll discards late test results and unsaved custom ro
   assert.equal(ui.page().props.testResult, '')
   ui.page().props.update({ modelBaseUrl: 'https://c.test' })
   assert.equal(pageElements(ui).find(n => n.children.includes('删除')).props.disabled, true)
+  ui.dispose()
+})
+
+test('custom endpoint confirmation names only the displayed key IDs and resets on replacement', async () => {
+  let current = snapshot({ modelBaseUrl: 'https://a.test', modelModel: 'old', keys: [{ id: 'first', label: 'not-in-request' }] })
+  let sent
+  const ui = await panel((method, payload) => {
+    if (method === 'models') return { groups: [] }
+    if (method === 'status') return current
+    sent = payload
+    throw Object.assign(new Error(), { status: 409 })
+  })
+  ui.select('模型')
+  ui.page().props.update({ modelBaseUrl: 'https://b.test' })
+  const checkbox = () => pageElements(ui).find(n => n.props.type === 'checkbox')
+  checkbox().props.onChange({ target: { checked: true } })
+  await ui.page().props.onSave('model')
+  assert.equal(sent.confirmKeyReuse, 'https://b.test')
+  assert.equal(JSON.stringify(sent.expectedKeyIds), '["first"]')
+  assert.doesNotMatch(JSON.stringify(sent), /not-in-request/)
+  current = snapshot({ ...current.settings, keys: [{ id: 'replacement' }] })
+  await ui.poll()
+  assert.equal(checkbox().props.checked, false)
   ui.dispose()
 })
 

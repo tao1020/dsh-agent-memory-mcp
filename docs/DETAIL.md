@@ -23,7 +23,9 @@
 
 `session/event` 只跟踪本次运行在每个会话最近注入的 128 条消息。收到 `compaction/summary` 和紧随其后的对应替换消息时，按 `shadowedSeqs` 解除被替换版本的去重。不会重读会话、改写历史、清空其他记忆或主动查询。失败的压缩和单纯重放原消息不会触发补发。
 
-自动召回最多等待 1.5 秒。即使子进程未及时退出，插件也会放行当前请求并释放并发名额。概览中的失败次数包含超时，用户取消算作跳过。命中查询可能进入本地内核的访问记录，请勿在查询中粘贴凭据。
+自动召回最多等待 1.5 秒。即使子进程未及时退出，插件也会放行当前请求并释放并发名额。概览中的失败次数包含超时，用户取消算作跳过。
+
+自动召回和面板测试使用相同的查询清理逻辑。插件先合并命令续行，再过滤常见的跨行认证头、令牌参数、含用户信息的网址和签名参数。匹配网址时不会从长串标识符的每个点号或连字符后重新扫描。清理规则不能识别所有秘密，命中查询可能进入内核的访问记录，请勿粘贴凭据。
 
 ### 长摘要与重复消息
 
@@ -41,7 +43,7 @@ Client 通过 `POST /agent-memory/rpc/<method>` 访问 Host：
 |---|---|
 | `status` | 索引/队列/MEMORY.md/模型/路径 |
 | `settings-get` | 读公开设置 |
-| `settings-set` | 保存设置，不接收密钥。路径草稿附带首次编辑时的 `expectedStore` 和 `expectedCommand`。与当前目标不同则返回 409，兼容未提供两者的旧客户端 |
+| `settings-set` | 保存设置，不接收密钥。路径草稿附带首次编辑时的 `expectedStore` 和 `expectedCommand`，模型草稿附带首次编辑时的 `expectedRoute`。目标不同则返回 409 |
 | `keys-list` | 列出脱敏 Key、数量、当前模型配置 |
 | `key-add` / `key-remove` | 追加/删除 Key；key 只进 `secrets.json` |
 | `test-connection` | `mem --help` 和只读 SQLite 统计，返回索引总数、有效数和失效数 |
@@ -51,7 +53,11 @@ Client 通过 `POST /agent-memory/rpc/<method>` 访问 Host：
 | `recall` | 面板发送 `expectedStore` 和 `expectedCommand`。目标不符时返回 409，不执行检索。旧客户端可省略这两个字段 |
 | `distill` | 需传入面板的 `expectedStore` 和 `expectedCommand`，匹配才执行 `mem distill --drain --max 3 --json`。返回处理的任务数，不是新增记忆数 |
 
-RPC 只允许 loopback Host 和同源 Origin；请求体上限 1MB；不额外开端口。
+RPC 只允许本机 Host 和同源 Origin，不额外开端口。RPC 和模型桥只接收 JSON 对象。请求体超过 1 MiB 返回 413，上传超过 15 秒返回 408。插件卸载时两个入口同时停止接单，取消未读完的请求和排队中的写入，等待已开始的写入和整理结束后再清理桥接文件。
+
+页面可见时每 20 秒刷新一次状态。多个面板同时查询同一库时，共享正在进行的目录扫描，不共享命令和模型信息。队列目录不存在按空队列处理；无法读取目录或检查文件时显示未知。体检、测试连接和测试召回在执行前核对面板提供的库和命令，返回前再次核对当前目标。中途切库返回 409，不显示旧结果。旧客户端仍可省略这两个字段。
+
+更换自定义 API 地址并复用已有密钥时，面板发送确认过的地址 `confirmKeyReuse` 和按显示顺序排列的公开 ID 列表 `expectedKeyIds`，不发送密钥内容。保存时如果列表已变更，或旧版面板只确认了地址，Host 返回 409。请刷新页面、核对列表后重新确认。
 
 ## 模型
 
@@ -62,7 +68,7 @@ RPC 只允许 loopback Host 和同源 Origin；请求体上限 1MB；不额外�
 - 桥：Host 在 `webServer` 注册 `/agent-memory/v1/chat/completions`，`auth:'anonymous'`，但 handler 自己只接受 loopback + `Authorization: Bearer <token>`；token 每次 apply 随机生成，写入 `~/.dsh/agent-memory/bridge.json`（0600）。
 - 模型名：本机桥使用已保存的模型，不允许外部请求覆盖。绕过桥的外部进程不受此设置控制。
 - 请求：`messages` 里的 system/developer 合并为 `system`，其余文本合并成一条 user 消息；支持 `max_tokens`/`temperature`；`stream:true` 返回 400。
-- 响应：把所选模型的正文和用量转成 OpenAI 结构。桥不返回密钥。
+- 响应：自定义 API 的解压后响应体和 DSH 模型累计正文分别以 4 MiB 为上限。自定义 API 在正文、模型名或结束原因中原样返回已配置的密钥时，插件拒绝该响应，不换密钥重试。取消直连请求时，插件同时停止读取响应流。
 - reasoner：`~/.local/bin/dsh-mem-reasoner` 每次请求读 `bridge.json`；桥成功直接返回。桥存在但失败时返回 502，不再用免费 OpenCode；只有 `bridge.json` 不存在（插件未加载/禁用）才走免费 CLI。worker 的 `endpoint` 仍是 `http://127.0.0.1:8777/v1`。
 
 ## 自定义 API 密钥
@@ -76,7 +82,7 @@ RPC 只允许 loopback Host 和同源 Origin；请求体上限 1MB；不额外�
 
 - 召回失败：静默放行，不阻塞用户 turn。
 - RPC 失败：返回 `{ok:false,error}`，设置页显示错误，不改 recall 行为。
-- `mem` 不存在：状态页显示“未找到”，自动召回跳过。
+- `mem` 不存在或没有执行权限：状态页显示“未找到或不可执行”，自动召回失败时放行。
 - 模型测试失败不影响自动召回。页面提示检查 DSH 登录或自定义 API 配置，不显示服务端响应正文。
 - 桥失败：reasoner 直接返回 502；只有桥文件不存在（插件未加载）才回退免费 CLI。
 - 桥 token 或 `bridge.json` 缺失：reasoner 跳过桥，直接免费 CLI。

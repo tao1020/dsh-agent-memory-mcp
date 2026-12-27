@@ -71,9 +71,13 @@ test('saved Host route works without custom keys, survives restart, and never ov
   assert.equal((await rpc('distill', target)).ok, false, 'never drain without the bridge')
   assert.equal((await rpc('key-add', { key: 'dummy-key' })).ok, false)
   await disposers.pop()()
+  const released = []
   services.webServer = {
     getOrigin: () => 'http://127.0.0.1:1234',
-    register(options) { if (options.path.endsWith('/rpc')) handler = options.handler },
+    register(options) {
+      if (options.path.endsWith('/rpc')) handler = options.handler
+      return () => released.push(options.path)
+    },
   }
   await apply(ctx, config)
   assert.equal((await rpc('status')).value.status.model.source, 'dsh')
@@ -91,7 +95,10 @@ test('saved Host route works without custom keys, survives restart, and never ov
   assert.equal((await set(null)).value.settings.modelModel, 'old-model')
   assert.equal((await rpc('test-model')).ok, false)
   assert.equal((await rpc('key-add', { key: 'dummy-key', expectedRoute: { baseUrl: 'https://other.test', model: 'old-model' } })).ok, false)
-  await disposers.pop()()
+  const cleanup = disposers.pop()()
+  const stoppedTogether = [...released]
+  await cleanup
+  assert.deepEqual(stoppedTogether.sort(), ['/agent-memory/rpc', '/agent-memory/v1'])
   await assert.rejects(saveSettings({ dshRoute: { ...route, key: 'hidden' } }))
 })
 
@@ -130,6 +137,16 @@ test('interleaved blocks retain opening order and ignore late deltas', async () 
   ]
   const result = await createDshClient(() => service(parts, []), route).complete(prompt)
   assert.equal(result.text, 'OK')
+})
+
+test('DSH output is bounded by UTF-8 bytes across deltas and completed blocks', async () => {
+  const half = '🎈'.repeat(512 * 1024)
+  const delta = { type: 'text-delta', index: 0, text: half }
+  const end = { type: 'block-end', index: 0, block: { type: 'text', text: half } }
+  const complete = parts => createDshClient(() => service([...parts, reply.at(-1)], []), route).complete(prompt)
+  assert.equal((await complete([delta, end, { ...delta, index: 1 }])).text.length, half.length * 2)
+  await assert.rejects(complete([delta, delta, { ...delta, text: 'x' }]), { code: 'model_response_too_large' })
+  await assert.rejects(complete([end, { ...end, index: 1 }, { ...end, index: 2 }]), { code: 'model_response_too_large' })
 })
 
 test('a cancelled provider lookup never starts a model request', async () => {

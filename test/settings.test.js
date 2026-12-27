@@ -79,6 +79,24 @@ test('stale hosts cannot adopt or overwrite a changed store or executable on unr
   }
 })
 
+test('removing a saved override or the entire file cannot revive a previous target', async t => {
+  const { settings } = await fixture(t)
+  const config = { store: '/patch', command: '/patch/mem' }
+  for (const patch of [{ store: '/prior' }, { command: '/prior/mem' }, { modelBaseUrl: 'https://prior.test' },
+    { dshRoute: { provider: 'offline', model: 'prior' } }]) {
+    await writeFile(settings, JSON.stringify(patch))
+    const initial = await loadSettings(config)
+    await writeFile(settings, '{}')
+    await assert.rejects(saveSettings({ enabled: false }, initial.settings, initial), { status: 409 })
+    assert.equal(await readFile(settings, 'utf8'), '{}')
+    await fs.unlink(settings)
+    await assert.rejects(addOpenCodeKey('dummy-key-01', '', initial), { status: 409 })
+    assert.deepEqual(await loadKeys(), [])
+  }
+  const fresh = await loadSettings(config)
+  assert.equal((await saveSettings({ enabled: false }, fresh.settings, fresh)).store, '/patch')
+})
+
 test('key metadata cannot echo a credential even after removing the referenced key', async t => {
   await fixture(t)
   const [first] = await addOpenCodeKey('first-example')
@@ -294,6 +312,68 @@ test('status reuses unchanged job states, notices replacements and does not foll
     lists.mock.restore()
     syncBuiltinESMExports()
   }
+})
+
+test('concurrent status requests share only in-flight store scans, not models or paths', async t => {
+  const { home: store } = await fixture(t)
+  const executable = path.join(store, 'fixture-mem')
+  await writeFile(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+  const previous = process.env.PATH
+  process.env.PATH = store
+  t.after(() => {
+    if (previous === undefined) delete process.env.PATH
+    else process.env.PATH = previous
+  })
+  const jobs = path.join(store, '.state/write-jobs')
+  await mkdir(jobs, { recursive: true })
+  const job = path.join(jobs, 'job.json')
+  await writeFile(job, '{"state":"running"}')
+  const reads = t.mock.method(fs, 'readFile')
+  const lists = t.mock.method(fs, 'readdir')
+  syncBuiltinESMExports()
+  try {
+    const configs = ['fixture-mem', executable, path.join(store, 'missing')].map(command => ({ store, command }))
+    const values = await Promise.all(configs.map((config, i) => buildStatus(config, { model: String(i) })))
+    assert.equal(lists.mock.calls.filter(({ arguments: [dir] }) => dir === jobs).length, 1)
+    assert.equal(reads.mock.calls.filter(({ arguments: [file] }) => file === job).length, 1)
+    assert.deepEqual(values.map(s => s.model.model), ['0', '1', '2'])
+    assert.deepEqual(values.map(s => s.commandExists), [true, true, false])
+    await writeFile(job, '{"state":"succeeded"}')
+    const [next, other] = await Promise.all([buildStatus(configs[0]), buildStatus({ store: jobs, command: store })])
+    assert.equal(next.jobs.succeeded, 1)
+    assert.equal(other.jobs.succeeded, 0)
+    assert.equal(other.commandExists, false)
+    assert.equal((await buildStatus({ store: job, command: job })).storeExists, false)
+    assert.equal((await buildStatus({ store, command: job })).commandExists, false)
+  } finally {
+    reads.mock.restore()
+    lists.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('unreadable queues are distinct from absent queues and recover on the next scan', async t => {
+  const { home: store } = await fixture(t)
+  const config = { store, command: '/bin/true' }
+  const jobs = path.join(store, '.state/write-jobs')
+  const pending = path.join(store, '.state/pending')
+  await mkdir(jobs, { recursive: true })
+  await writeFile(pending, 'not a directory')
+  await writeFile(path.join(jobs, 'job.json'), '{"state":"running"}')
+  const failure = t.mock.method(fs, 'lstat', async () => { throw Object.assign(new Error('private'), { code: 'EACCES' }) })
+  syncBuiltinESMExports()
+  try {
+    const status = await buildStatus(config)
+    assert.equal(status.jobs, null)
+    assert.equal(status.pending, null)
+  } finally {
+    failure.mock.restore()
+    syncBuiltinESMExports()
+  }
+  await fs.unlink(pending)
+  const recovered = await buildStatus(config)
+  assert.equal(recovered.jobs.active, 1)
+  assert.equal(recovered.pending.files, 0)
 })
 
 test('normalizeSettings keeps the independent model defaults and rejects unsafe URLs', () => {
