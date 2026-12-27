@@ -193,7 +193,8 @@ test('apply registers exactly one pre-step listener', async () => {
     },
   }
   await apply(ctx, { enabled: true, command: '/bin/true' })
-  assert.equal(listeners.size, 1)
+  assert.equal(listeners.size, 2)
+  assert.equal(typeof listeners.get('session/event'), 'function')
   assert.equal(typeof listeners.get('agent/pre-step'), 'function')
 })
 
@@ -201,7 +202,7 @@ test('disabled config keeps the listener but does not inject', async () => {
   const listeners = new Map()
   const ctx = { on(name, handler) { listeners.set(name, handler); return () => {} } }
   await apply(ctx, { enabled: false, command: '/bin/true' })
-  assert.equal(listeners.size, 1)
+  assert.equal(listeners.size, 2)
   const decision = { kind: 'enter', messages: [userMessage('hello')] }
   const result = await listeners.get('agent/pre-step')(
     { agent: { id: 'agent-1' }, messages: [userMessage('hello')], signal: { aborted: false } },

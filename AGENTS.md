@@ -18,7 +18,7 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 
 ## 本地改动
 
-- `index.js`：Host 入口；`inject=['webServer']`，注册 `agent/pre-step`、`/agent-memory/rpc` 和 `/agent-memory/v1`。
+- `index.js`：Host 入口；`inject=['webServer']`，注册 `agent/pre-step`、`session/event`、`/agent-memory/rpc` 和 `/agent-memory/v1`。
 - `lib/recall.js`：CLI 调用、查询截断、结果过滤、预算、进程内去重、失败放行。
 - `lib/settings.js`：设置默认值/校验/持久化、路径检测、secret、状态统计。
 - `lib/rpc.js`：同源 JSON RPC；Host/Origin 校验；测试连接/模型/召回/整理；`health` 只读索引和 `dream-status`，按需查询 `proposals`。
@@ -61,8 +61,8 @@ DSH 的本地记忆 bundle：MCP 客户端 + Host 自动召回 + Client 设置/�
 ## 已知限制
 
 - 去重是内存 Map，DSH 重启后清空。
-- 不做压缩感知；上下文压缩后已注入内容可能被清掉，但去重仍会压制到 TTL 到期。
-- 子智能体默认跳过；父会话记忆不会自动带给子智能体。
+- 仅跟踪每个会话最近 128 条实时注入消息的压缩替换。缺少成对的摘要与替换事件时，仍按 TTL 去重。
+- 子智能体默认不独立召回；通过原生 fork 继承的历史可能已包含父会话记忆。
 - 只读召回；`整理` 才会触发 `mem distill`，实际蒸馏仍由外部 reasoner 执行。
 - 本插件不做会话扫描、不做后台定时；`dsh-memory-sync`/launchd 仍在插件外。
 - Python worker 仍向 `127.0.0.1:8777` 发请求；reasoner 优先走桥；桥存在但失败时直接报错，只有 `bridge.json` 不存在（插件未加载）才回退免费 OpenCode CLI。

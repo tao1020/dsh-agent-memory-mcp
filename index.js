@@ -53,6 +53,7 @@ export async function apply(ctx, config = {}) {
   const recall = createRecallHandler(settings)
   runtime.recallStats = recall.stats
   ctx.on('agent/pre-step', recall)
+  ctx.on('session/event', recall.onSessionEvent)
 
   const rpc = () => registerRpc(ctx, runtime)
   const bridge = () => registerBridge(ctx, runtime)
