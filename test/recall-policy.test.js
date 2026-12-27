@@ -352,6 +352,37 @@ test('folded assignments, attached curl users and YAML blocks keep the following
   assert.match(query('basic settings and curl -update'), /basic settings and curl -update/)
 })
 
+test('folded auth, CLI token options and signed URLs are removed before recall and topic reuse', async () => {
+  const examples = [
+    'Authorization: Bearer\n  fixturevalue', 'authorization: Basic\r\nfixturevalue',
+    'tool --access-token fixturevalue', 'tool --refresh_token=fixturevalue',
+    'tool --client-secret fixturevalue', 'tool --api-key\n  fixturevalue',
+    'https://fixturevalue@host.test/unsafe?sig=fixturevalue',
+    'https://one.test/x，https://user:fixturevalue@two.test/',
+    'https://one.test/x,https://user:fixturevalue@two.test/?signed=true',
+    'tool --access-token \\\n  fixturevalue', 'tool --token=\\\r\n  fixturevalue',
+    'curl -u \\\n  user:fixturevalue', 'Authorization: Bearer \\\n  fixturevalue',
+  ]
+  for (const example of examples) {
+    const queries = []
+    const handler = createRecallHandler(DEFAULTS, { recall: async query => { queries.push(query); return [] } })
+    const agent = { session: { id: 'one' } }
+    for (const text of [`Redis\n${example}\n检查状态`, '继续']) {
+      await handler({ agent }, async () => ({ ...turn, messages: [user(text)] }))
+    }
+    assert.match(queries[0], /Redis.*检查状态/)
+    assert.equal(queries.length, 2)
+    assert.doesNotMatch(queries.join(' '), /fixturevalue/)
+  }
+})
+
+test('a long dotted paste still keeps the subject and final question, not signed URL data', () => {
+  const text = `Redis ${'a.'.repeat(20_000)} https://host.test/path?sig=fixturevalue 检查状态`
+  const query = buildQuery({}, { messages: [user(text)] })
+  assert.equal(query.length, DEFAULTS.maxQueryChars)
+  assert.match(query, /^Redis .*host\.test\/path 检查状态$/)
+})
+
 test('topic hints never equal a complete query, even for short project identifiers', () => {
   for (const text of ['ProjectX Roadmap', 'redis-cache-prod', '配置检查', '配置 检查']) {
     const topics = new WeakMap()

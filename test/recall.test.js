@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 import {
   buildQuery,
@@ -184,7 +187,17 @@ test('createRecallHandler skips subagents and steps without new user text', asyn
   assert.equal(calls, 0)
 })
 
-test('apply registers exactly one pre-step listener', async () => {
+// Persisted values override the plugin defaults. Never read a developer's
+// settings or invoke their configured memory CLI from these entrypoint tests.
+async function isolatedHost(t) {
+  const home = await mkdtemp(path.join(tmpdir(), 'agent-memory-host-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(async () => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+  })
   const listeners = new Map()
   const ctx = {
     on(name, handler) {
@@ -192,16 +205,20 @@ test('apply registers exactly one pre-step listener', async () => {
       return () => {}
     },
   }
-  await apply(ctx, { enabled: true, command: '/bin/true' })
+  return { ctx, listeners, store: home }
+}
+
+test('apply registers exactly one pre-step listener', async t => {
+  const { ctx, listeners, store } = await isolatedHost(t)
+  await apply(ctx, { enabled: true, command: '/bin/true', store })
   assert.equal(listeners.size, 2)
   assert.equal(typeof listeners.get('session/event'), 'function')
   assert.equal(typeof listeners.get('agent/pre-step'), 'function')
 })
 
-test('disabled config keeps the listener but does not inject', async () => {
-  const listeners = new Map()
-  const ctx = { on(name, handler) { listeners.set(name, handler); return () => {} } }
-  await apply(ctx, { enabled: false, command: '/bin/true' })
+test('disabled config keeps the listener but does not inject', async t => {
+  const { ctx, listeners, store } = await isolatedHost(t)
+  await apply(ctx, { enabled: false, command: '/bin/true', store })
   assert.equal(listeners.size, 2)
   const decision = { kind: 'enter', messages: [userMessage('hello')] }
   const result = await listeners.get('agent/pre-step')(

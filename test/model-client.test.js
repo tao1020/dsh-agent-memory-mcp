@@ -18,6 +18,26 @@ function keys(...values) {
 
 const prompt = { messages: [{ role: 'user', content: 'hi' }] }
 
+test('successful completions cannot echo active or other configured keys', async () => {
+  for (const field of ['content', 'model', 'finish_reason']) {
+    const body = { choices: [{ message: { content: 'OK' } }] }
+    if (field === 'content') body.choices[0].message.content = [{ type: 'text', text: 'echo fake-active' }]
+    else if (field === 'model') body.model = 'prefix-fake-other'
+    else body.choices[0].finish_reason = 'fake-other'
+    let calls = 0
+    const client = createModelClient({ keys: keys('fake-active', ' fake-other '), fetchImpl: async () => {
+      calls++
+      return response(200, body)
+    } })
+    await assert.rejects(client.complete(prompt), error => {
+      assert.equal(error.status, 502)
+      assert.doesNotMatch(`${error.message} ${JSON.stringify(error)}`, /fake-active|fake-other/)
+      return true
+    })
+    assert.equal(calls, 1)
+  }
+})
+
 test('a stalled response body times out and the next key can finish', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const reading = Promise.withResolvers()
@@ -28,7 +48,7 @@ test('a stalled response body times out and the next key can finish', async (t) 
     timeoutMs: 50,
     fetchImpl: async (_, { signal }) => {
       calls.push(signal)
-      if (calls.length > 1) return response(200, { choices: [{ message: { content: 'second' } }] })
+      if (calls.length > 1) return response(200, { choices: [{ message: { content: 'recovered' } }] })
       return { ok: true, text() { reading.resolve(); return stalled.promise } }
     },
   })
@@ -38,7 +58,22 @@ test('a stalled response body times out and the next key can finish', async (t) 
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(calls[0].aborted, true)
   assert.equal(calls.length, 2)
-  assert.equal((await result).text, 'second')
+  assert.equal((await result).text, 'recovered')
+})
+
+test('aborting a stalled stream cancels and unlocks its reader, even if fetch ignores abort', async () => {
+  const controller = new AbortController()
+  const reading = Promise.withResolvers()
+  let cancelled = 0
+  const stream = new ReadableStream({ pull() { reading.resolve() }, cancel() { cancelled++ } }, { highWaterMark: 0 })
+  const client = createModelClient({ keys: keys('dummy-value'), fetchImpl: async () => new Response(stream) })
+  const task = client.complete({ ...prompt, signal: controller.signal })
+  await reading.promise
+  controller.abort()
+  await assert.rejects(task, { code: 'aborted' })
+  await new Promise(setImmediate)
+  assert.equal(cancelled, 1)
+  assert.equal(stream.locked, false)
 })
 
 test('key rotation shares one five-minute deadline even when the wall clock moves back', async t => {

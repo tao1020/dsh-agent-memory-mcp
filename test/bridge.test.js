@@ -95,7 +95,7 @@ function exchange(token = 'test-token', body = JSON.stringify({ messages: [{ rol
     writeHead(status) { this.status = status },
     end(text) { this.payload = JSON.parse(text) },
   })
-  const req = Object.assign(new EventEmitter(), {
+  const req = Object.assign(Readable.from([Buffer.from(body)]), {
     method: 'POST',
     url: '/agent-memory/v1/chat/completions',
     headers: {
@@ -103,9 +103,6 @@ function exchange(token = 'test-token', body = JSON.stringify({ messages: [{ rol
       authorization: `Bearer ${token}`,
     },
     socket: { remoteAddress: '127.0.0.1' },
-    async *[Symbol.asyncIterator]() {
-      yield Buffer.from(body)
-    },
   })
   return { req, res }
 }
@@ -159,6 +156,42 @@ test('oversized upload gets a 413 before closing the request stream', async () =
   assert.equal(res.status, 413)
 })
 
+test('shutdown releases an unfinished bridge upload without ever starting a model call', async () => {
+  const { req, res } = exchange()
+  const upload = new Readable({ read() {} })
+  Object.assign(upload, { method: req.method, url: req.url, headers: req.headers, socket: req.socket })
+  const shutdown = new AbortController()
+  const runtime = fakeRuntime()
+  let calls = 0
+  runtime.modelClient.complete = async () => { calls++ }
+  const task = createBridgeHandler(runtime, 'test-token', shutdown.signal)(upload, res)
+  upload.push('{')
+  await new Promise(setImmediate)
+  shutdown.abort()
+  await new Promise(setImmediate)
+  const beforeEnd = res.status
+  upload.push('}')
+  upload.push(null)
+  await task
+  assert.equal(beforeEnd, 503)
+  assert.equal(calls, 0)
+  assert.equal(res.listenerCount('close'), 0)
+})
+
+test('a stalled bridge upload times out, removes listeners and ignores late input', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { req, res } = exchange()
+  const upload = new Readable({ read() {} })
+  Object.assign(upload, { method: req.method, url: req.url, headers: req.headers, socket: req.socket })
+  const task = createBridgeHandler(fakeRuntime(), 'test-token')(upload, res)
+  t.mock.timers.tick(15_000)
+  await task
+  assert.equal(res.status, 408)
+  assert.equal(upload.listenerCount('data'), 0)
+  upload.push('{}')
+  upload.push(null)
+})
+
 test('bridge only returns trusted errors and preserves validation errors', async () => {
   const runtime = fakeRuntime()
   runtime.modelClient.complete = async () => {
@@ -210,6 +243,22 @@ test('immediate disposal cannot leave stale bridge credentials', async (t) => {
   assert.equal(ctx.routes.size, 0)
   assert.equal(ctx.files.size, 0)
   await dispose()
+})
+
+test('shutdown closes the route immediately but keeps bridge discovery until distill settles', async t => {
+  const ctx = mockHost(t)
+  const runtime = fakeRuntime()
+  const stop = registerBridge(ctx, runtime)
+  assert.equal(await runtime.ownsBridge(), true)
+  const drain = Promise.withResolvers()
+  const stopped = stop(drain.promise)
+  assert.equal(ctx.routes.size, 0)
+  await new Promise(setImmediate)
+  const stillPublished = ctx.files.has(bridgeFile())
+  drain.resolve()
+  await stopped
+  assert.equal(stillPublished, true)
+  assert.equal(ctx.files.size, 0)
 })
 
 test('failed publication removes the temporary token and reports a safe warning', async (t) => {

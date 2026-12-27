@@ -24,7 +24,7 @@ window.__ModuleLoader__.load({
         font-size:13px; line-height:1.5; color:var(--am-text); overflow-wrap:anywhere;
       }
       .am-root,.am-root * {box-sizing:border-box}
-      .am-root :is(button,input,summary,a,pre):focus-visible {outline:2px solid var(--am-accent);outline-offset:2px}
+      .am-root :is(button,input,select,summary,a,pre):focus-visible {outline:2px solid var(--am-accent);outline-offset:2px}
       .am-root :is(button,input) {font:inherit;color:inherit}
       .am-root button {cursor:pointer;appearance:none}
       .am-root button:disabled {cursor:not-allowed;opacity:.52}
@@ -39,7 +39,8 @@ window.__ModuleLoader__.load({
       .am-badge {display:inline-flex;gap:6px;color:var(--am-muted);font-size:12px;flex:none}
       .am-dot {width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-idle-primary)}
       .am-dot[data-on=true] {background:var(--am-ok)}
-      .am-tabs {display:flex;gap:clamp(8px,2.5cqi,26px);margin:12px 0 16px;border-bottom:1px solid var(--am-line);flex-wrap:wrap;row-gap:0}
+      .am-tabs {display:flex;gap:clamp(8px,2.5cqi,26px);margin:12px 0 16px;border-bottom:1px solid var(--am-line);overflow-x:auto;scrollbar-width:thin;white-space:nowrap}
+      .am-root .am-tab:focus-visible {outline-offset:-3px}
       .am-root .am-tab {display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 3px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--am-muted);font-weight:550}
       .am-root .am-tab:hover {color:var(--am-text)}
       .am-root .am-tab[data-active=true] {color:var(--am-accent);border-color:currentColor;font-weight:650}
@@ -69,6 +70,8 @@ window.__ModuleLoader__.load({
       .am-field .am-input {margin-top:4px}
       .am-input {display:block;min-width:0;width:100%;padding:7px 10px;border:1px solid var(--am-edge);border-radius:8px;background:var(--am-bg)}
       .am-input:focus {border-color:var(--am-accent)}
+      .am-input[aria-invalid=true] {border-color:var(--am-error)}
+      .am-field-error {margin-top:4px;color:var(--am-error);font-size:12px}
       .am-root select.am-input {appearance:auto;color:inherit;font:inherit;text-overflow:ellipsis;cursor:pointer}
       .am-actions>.am-input {flex:1 1 150px;width:auto}
       .am-grid.two {column-gap:18px;row-gap:0;align-items:start}
@@ -155,6 +158,7 @@ window.__ModuleLoader__.load({
       'key-remove': '未能确认 Key 已删除。请刷新核对列表和目录写入权限。',
       models: '无法读取 DSH 模型列表，请刷新模型。自定义 API 仍可使用。',
       'test-model': '模型测试失败。请检查 DSH 登录和模型权限，或自定义 API 的地址与密钥。',
+      'test-connection': '连接测试失败。请确认 mem 可执行，且所选记忆库的索引存在并可读。',
       recall: '召回测试失败。请在“设置”检查 mem 和 store 路径，或调整召回超时。',
       health: '体检失败。请检查 mem 和 store 路径后重新体检。',
       distill: '未能确认整理结果。请刷新查看队列，再检查模型和路径设置。',
@@ -254,10 +258,42 @@ window.__ModuleLoader__.load({
       h('div', { className: 'am-help-text' }, text))
     }
 
-    function Field({ label, hint, children }) {
+    function Field({ label, hint, children, error, errorId }) {
       return h('div', { className: 'am-field', onPointerLeave: leaveOption },
         h('label', null, h('span', { className: 'am-label' }, label), children),
-        hint && help(label, hint))
+        hint && help(label, hint),
+        error && h('div', { id: errorId, role: 'alert', className: 'am-field-error' }, error))
+    }
+
+    const numericFields = {
+      maxItems: [1, 5, '最多注入条数', '1–5 条；默认 3'],
+      maxChars: [200, 4000, '字符预算', '200–4000；默认 1200'],
+      timeoutMs: [200, 10000, 'CLI 超时 (ms)', '自动召回最多等待 1500 ms，超时跳过；手动测试最长可设为 10000 ms。'],
+      limit: [1, 10, '召回候选数', '交给预算裁剪前的候选条数'],
+      maxQueryChars: [200, 8000, '查询字符上限', '默认 2000'],
+      dedupeTtlMs: [0, 86400000, '去重窗口 (ms)', '同一会话内，已注入的记忆在这段时间内不再重复显示。填 0 关闭去重。'],
+    }
+
+    function numericError(name, value) {
+      const [min, max] = numericFields[name]
+      const n = Number(value)
+      return String(value).trim() && Number.isInteger(n) && n >= min && n <= max ? '' : `请输入 ${min}–${max} 之间的整数。`
+    }
+
+    function numberField(name, form, update, validation) {
+      const [min, max, label, hint] = numericFields[name]
+      const error = validation.invalid[name] && numericError(name, form[name])
+      const errorId = error ? `${validation.prefix}-${name}` : undefined
+      return h(Field, { key: name, label, hint, error, errorId },
+        h('input', { className: 'am-input', type: 'number', name, min, max, value: form[name],
+          'aria-invalid': error ? true : undefined, 'aria-describedby': errorId,
+          ref: node => {
+            if (node && error && validation.focus.current === name) {
+              validation.focus.current = null
+              node.focus()
+            }
+          },
+          onChange: e => update({ [name]: e.target.value }) }))
     }
 
     function Toggle({ label, on, onChange, disabled }) {
@@ -322,8 +358,8 @@ window.__ModuleLoader__.load({
       return h('div', null,
         h('div', { className: 'am-metrics' },
           h(Stat, { glyph: 'queue', label: '活跃任务', value: active ?? '—',
-            note: active === 0 ? '无活跃任务' : active > 0 ? '写入队列' : '队列状态未知' }),
-          h(Stat, { glyph: 'pending', label: '待确认建议', value: pending ?? '—', note: '不计入写入队列' }),
+            note: jobs?.other ? '仅统计可识别的任务' : active === 0 ? '无活跃任务' : active > 0 ? '写入队列' : '队列状态未知' }),
+          h(Stat, { glyph: 'pending', label: '待确认建议', value: pending ?? '—', note: pending == null ? '建议数量未知' : '不计入写入队列' }),
           h(Stat, { glyph: 'index', label: '索引大小', value: fileSize(status.index), note: status.index?.exists === false ? '未找到索引' : 'index.db' }),
           h(Stat, { glyph: 'docs', label: '记忆摘要', value: fileSize(status.memory), note: status.memory?.exists === false ? '尚未生成' : 'MEMORY.md' })),
         h('div', { className: 'am-split am-section' },
@@ -355,7 +391,7 @@ window.__ModuleLoader__.load({
           feedback,
           [
             ['整理目标', status.store, status.storeExists, '目录存在', '未找到'],
-            ['命令', status.command, status.commandExists, '文件存在', '未找到'],
+            ['命令', status.command, status.commandExists, '可执行', '未找到或不可执行'],
             status.model?.source === 'dsh'
               ? ['整理模型', status.model.model, !status.model.sessionOnly, 'DSH 已选', '仅限会话']
               : ['整理模型', status.model?.model, status.model?.hasKeys, `${status.model?.keyCount ?? '—'} 个 Key`, '需要 Key'],
@@ -366,7 +402,7 @@ window.__ModuleLoader__.load({
             h(Badge, { on }, on == null ? '未知' : on ? yes : no)))))
     }
 
-    function RecallTab({ form, update, onSave, busy }) {
+    function RecallTab({ form, update, onSave, busy, validation }) {
       const options = [
         ['enabled', '自动注入记忆', '每轮对话前查找相关记忆。关闭后仍可手动测试召回。', !!form.enabled],
         ['skipSubagents', '跳过子智能体', '子智能体不自动召回，避免重复注入。', !!form.skipSubagents],
@@ -384,16 +420,9 @@ window.__ModuleLoader__.load({
         h('div', { className: 'am-card am-section' },
           h(Section, { title: '召回参数' }),
           h('div', { className: 'am-grid two', style: { marginTop: 12 } },
-            h(Field, { label: '最多注入条数', hint: '1–5 条；默认 3' },
-              h('input', { className: 'am-input', type: 'number', min: 1, max: 5, value: form.maxItems, onChange: (e) => update({ maxItems: e.target.value }) })),
-            h(Field, { label: '字符预算', hint: '200–4000；默认 1200' },
-              h('input', { className: 'am-input', type: 'number', min: 200, max: 4000, step: 100, value: form.maxChars, onChange: (e) => update({ maxChars: e.target.value }) })),
-            h(Field, { label: 'CLI 超时 (ms)', hint: '自动召回最多等待 1500 ms，超时跳过；手动测试最长可设为 10000 ms。' },
-              h('input', { className: 'am-input', type: 'number', min: 200, max: 10000, step: 100, value: form.timeoutMs, onChange: (e) => update({ timeoutMs: e.target.value }) })),
-            h(Field, { label: '召回候选数', hint: '交给预算裁剪前的候选条数' },
-              h('input', { className: 'am-input', type: 'number', min: 1, max: 10, value: form.limit, onChange: (e) => update({ limit: e.target.value }) }))),
+            saveFields.recall.map(name => numberField(name, form, update, validation))),
           h('div', { className: 'am-actions' },
-            h('button', { className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存召回参数'))))
+            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存召回参数'))))
     }
 
     function routeKey(route) {
@@ -405,17 +434,18 @@ window.__ModuleLoader__.load({
       if (settings.modelBaseUrl) return { baseUrl: settings.modelBaseUrl, model: settings.modelModel }
     }
 
-    function ModelTab({ data, form, catalog, reload, update, onSave, onTestModel, onAddKey, onRemoveKey, keyValue, setKeyValue, keyLabel, setKeyLabel, busy, testResult, reuse, setReuse }) {
+    function ModelTab({ data, form, catalog, reload, update, onSave, onTestModel, onAddKey, onRemoveKey, keyValue, setKeyValue, keyLabel, setKeyLabel, busy, testResult, reuse, setReuse, conflict, discardModel }) {
       const route = form.dshRoute
       const restricted = data.status.model?.sessionOnly && routeKey(route) === routeKey(data.status.model)
       const groups = catalog?.groups ?? []
       const missing = !!route && !groups.some(group => group.id === route.provider && group.models.some(item => item.id === route.model))
       const changed = routeKey(route) !== routeKey(data.settings.dshRoute) || (!route &&
         (form.modelBaseUrl !== data.settings.modelBaseUrl || form.modelModel !== data.settings.modelModel))
-      const locked = !!(busy.write || busy.distill || busy.model)
+      const locked = !!(busy.write || busy.distill || busy.model || conflict)
       const keys = Array.isArray(form.keys) ? form.keys : []
       const newAddress = !route && keys.length > 0 && form.modelBaseUrl !== data.settings.modelBaseUrl
-      const invalid = !route && (!form.modelBaseUrl?.trim() || !form.modelModel?.trim() || (newAddress && reuse !== form.modelBaseUrl))
+      const confirmed = reuse?.confirmKeyReuse === form.modelBaseUrl
+      const invalid = !route && (!form.modelBaseUrl?.trim() || !form.modelModel?.trim() || (newAddress && !confirmed))
       return h('div', null,
         h('div', { className: 'am-card' },
           h(Section, { title: '整理模型', desc: '通过本机桥整理时，会话内容会发给所选模型。不会改变聊天模型。',
@@ -437,16 +467,23 @@ window.__ModuleLoader__.load({
           route ? (restricted ? null : h('div', { className: 'am-note' }, '沿用 DSH 授权，无需另填密钥。仅限 Loop 会话的模型不在列表中。')) :
             h('div', { className: 'am-grid two', style: { marginTop: 10 } },
               h(Field, { label: 'Base URL', hint: '仅用于自定义 API。请确认地址可信，直连时会发送已保存的密钥。' },
-                h('input', { className: 'am-input', value: form.modelBaseUrl || '', disabled: locked, onChange: e => update({ modelBaseUrl: e.target.value }) })),
+                h('input', { className: 'am-input', value: form.modelBaseUrl || '', disabled: locked && !conflict, readOnly: conflict, onChange: e => update({ modelBaseUrl: e.target.value }) })),
               h(Field, { label: '模型 ID', hint: '自定义服务商提供的模型名称。' },
-                h('input', { className: 'am-input', value: form.modelModel || '', disabled: locked, onChange: e => update({ modelModel: e.target.value }) }))),
-          newAddress ? h('label', { className: 'am-note' },
-            h('input', { type: 'checkbox', checked: reuse === form.modelBaseUrl, onChange: e => setReuse(e.target.checked ? form.modelBaseUrl : '') }),
+                h('input', { className: 'am-input', value: form.modelModel || '', disabled: locked && !conflict, readOnly: conflict, onChange: e => update({ modelModel: e.target.value }) }))),
+          conflict ? h('div', { className: 'am-notice am-error', role: 'alert' },
+            '已保存的模型或地址已变更：', data.settings.dshRoute
+              ? `${data.settings.dshRoute.provider} / ${data.settings.dshRoute.model}`
+              : `${data.settings.modelBaseUrl} · ${data.settings.modelModel}`,
+            '。请先保留需要的草稿内容，再撤销模型修改并重新编辑。') : null,
+          newAddress && !conflict ? h('label', { className: 'am-note' },
+            h('input', { type: 'checkbox', checked: confirmed, disabled: locked, onChange: e => setReuse(e.target.checked
+              ? { confirmKeyReuse: form.modelBaseUrl, expectedKeyIds: keys.map(key => key.id) } : null) }),
             ` 我确认将已有的 ${keys.length} 个密钥用于新地址：${form.modelBaseUrl}`) : null,
           h('div', { className: 'am-actions' },
             h('button', { type: 'button', className: 'am-btn primary', disabled: locked || missing || invalid || !changed, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存模型设置'),
             h('button', { type: 'button', className: 'am-btn', disabled: locked || missing || changed || (!route && !keys.length), onClick: onTestModel }, busy.model ? '测试中…' : '测试模型'),
-            changed ? h('span', { className: 'am-note' }, '保存后可测试') : null),
+            changed || conflict ? h('button', { type: 'button', className: 'am-btn ghost', disabled: !!busy.write, onClick: discardModel }, '撤销模型修改') : null,
+            changed && !conflict ? h('span', { className: 'am-note' }, '保存后可测试') : null),
           testResult && !changed && !missing ? h('pre', { className: 'am-pre', role: 'status', style: { marginTop: 10 } }, testResult) : null),
         route ? null : h('fieldset', { className: 'am-card am-section', disabled: changed || locked, style: { minWidth: 0, marginInline: 0 } },
           h('legend', { className: 'am-row-title' }, '自定义 API 密钥'),
@@ -457,7 +494,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'am-row-main' },
                 h('div', { className: 'am-row-title' }, `${index + 1}. ${key.label || `Key ${index + 1}`}`),
                 h('div', { className: 'am-row-desc' }, h('span', { className: 'am-code' }, key.masked || '••••••••'))),
-              h('button', { className: 'am-btn danger', disabled: changed || locked, onClick: () => onRemoveKey(key.id) }, '删除'))),
+              h('button', { type: 'button', className: 'am-btn danger', disabled: changed || locked, 'aria-label': `删除第 ${index + 1} 个密钥`, onClick: () => onRemoveKey(key.id) }, '删除'))),
           h('div', { className: 'am-grid two', style: { marginTop: 10 } },
             h(Field, { label: '新 API Key', hint: '使用 Bearer 密钥。遇到鉴权失败、限流或服务端错误时，自动尝试下一个。' },
               h('input', {
@@ -468,11 +505,11 @@ window.__ModuleLoader__.load({
             h(Field, { label: '备注（可选）', hint: '例如 主账号 / 备用账号' },
               h('input', { className: 'am-input', value: keyLabel, disabled: busy.write === 'key-add', placeholder: '备用账号', onChange: (e) => setKeyLabel(e.target.value) }))),
           h('div', { className: 'am-actions' },
-            h('button', { className: 'am-btn primary', disabled: !!busy.write || keyValue.trim() === '', onClick: onAddKey }, busy.write === 'key-add' ? '添加中…' : '添加 Key')),
+            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write || keyValue.trim() === '', onClick: onAddKey }, busy.write === 'key-add' ? '添加中…' : '添加 Key')),
           h('div', { className: 'am-note' }, `已保存 ${keys.length} 个 Key`)))
     }
 
-    function SettingsTab({ form, update, onSave, busy, discardPaths }) {
+    function SettingsTab({ form, update, onSave, busy, discardPaths, onConnect, connection, connectionError, validation }) {
       return h('div', null,
         h('div', { className: 'am-card' },
           h(Section, { title: '后端路径', desc: '换机器或换 venv 时改这里；保存后下一次召回立即使用新值。' }),
@@ -482,18 +519,20 @@ window.__ModuleLoader__.load({
             h('input', { className: 'am-input', value: form.store, onChange: (e) => update({ store: e.target.value }) })),
           h('div', { className: 'am-actions' },
             h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave('paths') }, busy.write === 'settings-set' ? '保存中…' : '保存路径'),
-            h('button', { type: 'button', className: 'am-btn', disabled: !!busy.write || !form.pathBase, onClick: discardPaths }, '撤销路径修改'))),
+            h('button', { type: 'button', className: 'am-btn', disabled: !!busy.write || !form.pathBase, onClick: discardPaths }, '撤销路径修改'),
+            h('button', { type: 'button', className: 'am-btn', disabled: !!(busy.write || busy.connection || form.pathBase), onClick: onConnect }, busy.connection ? '测试中…' : '测试连接')),
+          connectionError && !form.pathBase ? h('div', { className: 'am-notice am-error', role: 'alert' }, connectionError) :
+            h('div', { className: 'am-note', role: 'status' }, form.pathBase ? '保存或撤销路径修改后可测试连接。'
+              : busy.connection ? '正在检查命令和索引…' : connection || '测试连接只检查命令和索引，不会调用模型或写入记忆。')),
         h('div', { className: 'am-card am-section' },
           h(Section, { title: '文档与高级参数', desc: '文档地址会显示在“文档”页；高级参数一般不用改。' }),
           h(Field, { label: '文档地址' },
             h('input', { className: 'am-input', 'aria-label': '文档地址', value: form.docsUrl, onChange: (e) => update({ docsUrl: e.target.value }) })),
           h('div', { className: 'am-grid two' },
-            h(Field, { label: '查询字符上限', hint: '默认 2000' },
-              h('input', { className: 'am-input', type: 'number', min: 200, max: 8000, value: form.maxQueryChars, onChange: (e) => update({ maxQueryChars: e.target.value }) })),
-            h(Field, { label: '去重窗口 (ms)', hint: '同一会话内，已注入的记忆在这段时间内不再重复显示。' },
-              h('input', { className: 'am-input', type: 'number', min: 0, max: 86400000, step: 60000, value: form.dedupeTtlMs, onChange: (e) => update({ dedupeTtlMs: e.target.value }) }))),
+            numberField('maxQueryChars', form, update, validation),
+            numberField('dedupeTtlMs', form, update, validation)),
           h('div', { className: 'am-actions' },
-            h('button', { className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存设置'))))
+            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存设置'))))
     }
 
     function DocsTab({ form, update, onSave, onOpenDocs, busy }) {
@@ -509,8 +548,8 @@ window.__ModuleLoader__.load({
           h(Section, { title: '文档地址', desc: '这个地址会作为插件里的“打开文档”入口。' }),
           h('div', { className: 'am-actions' },
             h('input', { className: 'am-input', 'aria-label': '文档地址', value: form.docsUrl, onChange: (e) => update({ docsUrl: e.target.value }) }),
-            h('button', { className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存'),
-            h('button', { className: 'am-btn', onClick: onOpenDocs }, '打开'))),
+            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave() }, busy.write === 'settings-set' ? '保存中…' : '保存'),
+            h('button', { type: 'button', className: 'am-btn', onClick: onOpenDocs }, '打开'))),
         h('div', { className: 'am-card am-section' },
           h(Section, { title: '参考链接', desc: '代码只借鉴设计；许可证和来源写在 NOTICE/AGENTS。' }),
           links.map(([title, desc, url]) => h('div', { className: 'am-row', key: url },
@@ -655,7 +694,13 @@ window.__ModuleLoader__.load({
     function Panel(props) {
       const [data, setData] = useState(null)
       const [draft, setDraft] = useState({})
-      const form = data && { ...data.settings, ...draft }
+      const [invalid, setInvalid] = useState({})
+      const validation = { prefix: React.useId(), invalid, focus: useRef(null) }
+      const conflict = !!draft.modelBase && JSON.stringify(draft.modelBase) !== JSON.stringify(expectedRoute(data.settings))
+      // Keep a conflicting custom API draft visible even if the other window switched to DSH.
+      const originalApi = conflict && draft.modelBase.baseUrl
+        ? { dshRoute: null, modelBaseUrl: draft.modelBase.baseUrl, modelModel: draft.modelBase.model } : null
+      const form = data && { ...data.settings, ...originalApi, ...draft }
       const [tab, setTab] = useState('overview')
       const [busy, setBusy] = useState({})
       const [errors, setErrors] = useState({})
@@ -665,11 +710,12 @@ window.__ModuleLoader__.load({
       const [recallResult, setRecallResult] = useState(null)
       const [testResult, setTestResult] = useState('')
       const [catalog, setCatalog] = useState(null)
-      const [reuse, setReuse] = useState('')
+      const [reuse, setReuse] = useState(null)
       const modelTarget = useRef('')
       const [keyValue, setKeyValue] = useState('')
       const [keyLabel, setKeyLabel] = useState('')
       const [health, setHealth] = useState(null)
+      const [connection, setConnection] = useState('')
       const noticeTimer = useRef(null)
       const requests = useRef({})
       const target = useRef(null)
@@ -705,6 +751,8 @@ window.__ModuleLoader__.load({
             ? '本机模型桥未就绪或已被其他实例接管，未开始整理。请检查 DSH 实例后重试。'
             : method === 'recall' && error?.status === 409
             ? '检索目标已变更，请刷新页面并核对路径后重新输入。'
+            : ['health', 'test-connection'].includes(method) && error?.status === 409
+            ? '记忆库或命令已变更，请刷新并核对路径。'
             : ['settings-set', 'key-add', 'key-remove'].includes(method) && error?.status === 409
             ? '设置冲突，请刷新并核对路径、模型和密钥。其他实例改过配置时，请重启当前实例。'
             : ['distill', 'test-model'].includes(method) && error?.status === 409
@@ -737,6 +785,8 @@ window.__ModuleLoader__.load({
         if (target.current && !sameTarget(target.current, { command, store })) {
           cancelRead('health')
           cancelRead('recall')
+          cancelRead('connection')
+          setConnection('')
           setQuery('')
           setHealth(null)
           setRecallResult(null)
@@ -751,7 +801,7 @@ window.__ModuleLoader__.load({
         if (modelTarget.current && modelTarget.current !== key) {
           cancelRead('model')
           setTestResult('')
-          setReuse('')
+          setReuse(null)
           setKeyLabel('')
           setKeyValue('')
         }
@@ -769,10 +819,15 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => {
-        load()
-        const timer = setInterval(() => load(true), 20000)
+        const poll = () => {
+          if (typeof document === 'undefined' || !document.hidden) return load(true)
+        }
+        poll()
+        const timer = setInterval(poll, 20000)
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', poll)
         return () => {
           clearInterval(timer)
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', poll)
           for (const controller of Object.values(requests.current)) controller.abort()
           requests.current = {}
           if (noticeTimer.current) clearTimeout(noticeTimer.current)
@@ -794,8 +849,16 @@ window.__ModuleLoader__.load({
         setDraft(({ command, store, pathBase, ...remaining }) => remaining)
       }
 
+      function discardModel() {
+        setDraft(({ dshRoute, modelBaseUrl, modelModel, modelBase, ...remaining }) => remaining)
+        setReuse(null)
+        setTestResult('')
+        setKeyLabel('')
+        setKeyValue('')
+      }
+
       function updateModel(patch) {
-        setReuse('')
+        setReuse(null)
         setTestResult('')
         cancelRead('model')
         if (patch.dshRoute) {
@@ -811,6 +874,8 @@ window.__ModuleLoader__.load({
           for (const key of saveFields.model) {
             if (key === 'dshRoute' ? routeKey(next[key]) === routeKey(data.settings[key]) : next[key] === data.settings[key]) delete next[key]
           }
+          if (saveFields.model.some(key => Object.hasOwn(next, key))) next.modelBase ??= expectedRoute(data.settings)
+          else delete next.modelBase
           return next
         })
       }
@@ -826,7 +891,14 @@ window.__ModuleLoader__.load({
           ? Object.fromEntries(saveFields[section].filter((key) => Object.hasOwn(draft, key)).map((key) => [key, draft[key]]))
           : section
         if (!Object.keys(next).length) return flash('此处没有待保存的更改')
-        const guard = section === 'model' ? { expectedRoute: expectedRoute(data.settings), confirmKeyReuse: reuse }
+        if (section === 'model' && conflict) return
+        const bad = Object.keys(next).filter(key => Object.hasOwn(numericFields, key) && numericError(key, next[key]))
+        if (bad.length) {
+          validation.focus.current = bad[0]
+          setInvalid(current => ({ ...current, ...Object.fromEntries(bad.map(key => [key, true])) }))
+          return
+        }
+        const guard = section === 'model' ? { expectedRoute: draft.modelBase, ...reuse }
           : section === 'paths' ? draft.pathBase : {}
         return request('write', 'settings-set', { settings: next, ...guard }, (value) => {
           syncTarget(value.settings)
@@ -836,6 +908,7 @@ window.__ModuleLoader__.load({
             for (const key of Object.keys(next)) {
               if (current[key] === next[key]) delete remaining[key]
             }
+            if (section === 'model') delete remaining.modelBase
             if (section === 'paths') {
               if (saveFields.paths.some(key => Object.hasOwn(remaining, key))) {
                 remaining.pathBase = { expectedStore: value.settings.store, expectedCommand: value.settings.command }
@@ -843,11 +916,12 @@ window.__ModuleLoader__.load({
             }
             return remaining
           })
+          setInvalid(current => Object.fromEntries(Object.entries(current).filter(([key]) => !Object.hasOwn(next, key))))
           setData((current) => current ? { ...current, settings: value.settings } : current)
           flash('设置已保存')
           load()
         })
-      }, [request, flash, draft, load, tab, syncTarget, syncModel, data, reuse])
+      }, [request, flash, draft, load, tab, syncTarget, syncModel, conflict, reuse])
 
       function changeKey(method, payload) {
         return request('write', method, { ...payload, expectedRoute: expectedRoute(data.settings) }, ({ keys, keyCount }) => {
@@ -891,9 +965,21 @@ window.__ModuleLoader__.load({
         })
       }
 
+      // Bind read actions to the saved target, never unsaved form fields.
+      const expectedStore = data?.settings.store
+      const expectedCommand = data?.settings.command
+      function testConnection() {
+        if (draft.pathBase || requests.current.connection) return
+        cancelRead('connection')
+        setConnection('')
+        return request('connection', 'test-connection', { expectedStore, expectedCommand }, ({ summary, elapsedMs }) => {
+          setConnection(`连接正常 · 有效记忆 ${summary.active} 条 · ${elapsedMs} ms`)
+        })
+      }
+
       // Proposals are slow. Health only runs on demand, never on the status timer.
-      const loadHealth = useCallback(() => request('health', 'health', { quick: true }, setHealth), [request])
-      const loadProposals = () => request('health', 'health', { quick: false }, setHealth)
+      const loadHealth = useCallback(() => request('health', 'health', { quick: true, expectedStore, expectedCommand }, setHealth), [request, expectedStore, expectedCommand])
+      const loadProposals = () => request('health', 'health', { quick: false, expectedStore, expectedCommand }, setHealth)
 
       useEffect(() => {
         if (tab === 'health' && health === null) loadHealth()
@@ -968,7 +1054,7 @@ window.__ModuleLoader__.load({
         statusError,
         h('div', { role: 'status' }, notice ? h('div', { className: `am-notice ${notice.error ? 'am-error' : ''}` }, notice.text) : null),
         active !== 'overview' ? feedback : null,
-        Object.entries(errors).map(([group, text]) => group !== 'status' && group !== 'distill' && text
+        Object.entries(errors).map(([group, text]) => !['status', 'distill', 'connection'].includes(group) && text
           ? h('div', { key: group, className: 'am-notice am-error', role: 'alert' }, text,
             h('button', { type: 'button', className: 'am-btn ghost', onClick: () => setErrors((state) => ({ ...state, [group]: '' })) }, '关闭提示')) : null),
         active === 'overview' ? h(Overview, {
@@ -976,15 +1062,15 @@ window.__ModuleLoader__.load({
           recallQuery: query, setRecallQuery: changeQuery, recallResult,
         }) : null,
         active === 'health' ? h(HealthTab, { health, loading: !!busy.health, onReload: loadHealth, onProposals: loadProposals }) : null,
-        active === 'recall' ? h(RecallTab, { form, update, onSave: save, busy }) : null,
+        active === 'recall' ? h(RecallTab, { form, update, onSave: save, busy, validation }) : null,
         active === 'model' ? h(ModelTab, {
           data, form, update: updateModel, catalog, reload: loadModels, onSave: save, onTestModel: testModel,
           onAddKey: () => changeKey('key-add', { key: keyValue, label: keyLabel }),
           onRemoveKey: (id) => changeKey('key-remove', { id }),
-          keyValue, setKeyValue, keyLabel, setKeyLabel, busy, testResult, reuse, setReuse,
+          keyValue, setKeyValue, keyLabel, setKeyLabel, busy, testResult, reuse, setReuse, conflict, discardModel,
         }) : null,
         active === 'settings' ? h(SettingsTab, {
-          form, update, onSave: save, busy, discardPaths,
+          form, update, onSave: save, busy, discardPaths, onConnect: testConnection, connection, connectionError: errors.connection, validation,
         }) : null,
         active === 'docs' ? h(DocsTab, { form, update, onSave: save, onOpenDocs: openDocs, busy }) : null)
     }
