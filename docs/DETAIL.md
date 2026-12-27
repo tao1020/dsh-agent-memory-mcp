@@ -2,7 +2,7 @@
 
 ## 结构
 
-- **Host**（`index.js`）：注册 `agent/pre-step`、`/agent-memory/rpc` 和 `/agent-memory/v1`。
+- **Host**（`index.js`）：注册 `agent/pre-step`、`session/event`、`/agent-memory/rpc` 和 `/agent-memory/v1`。
 - **MCP**（`cordis.patch.yml` 的第一行）：启动 `mem-mcp`，提供 9 个记忆工具。
 - **Client**（`client.js`）：注册 `settings.section`（id `agent-memory`，order 5）、`sidebar.panellist`（id `agent-memory`，order 7）和 `main`（key `agent-memory`）。
 - **Python kernel**：`mem` / `mem-mcp`，不在本仓库。
@@ -12,14 +12,16 @@
 每个 `agent/pre-step`：
 
 1. 先 `await next()`，不改变其他插件的顺序语义；
-2. 只在 `decision.kind === 'enter'` 且本步有新的 user 消息时工作；
-3. 跳过子智能体（`skipSubagents`）；
+2. 只在 `decision.kind === 'enter'` 且本步有新的用户消息时工作。宿主提供回合和步骤编号时，按消息 ID 核对本步领取和最终放行的用户消息，只使用放行后的文字；
+3. `skipSubagents` 默认跳过子智能体。侧聊和回退会话不因带有父会话 ID 而跳过。旧版缺少来源时，保留原判断；
 4. 清理本步用户文本，长问题保留首尾，默认最多 2000 字符。调用 `mem recall --json --limit 5 -- <query>`；
 5. 优先展示名称或摘要匹配关键词的记忆。同分时按 `deprioritizeEvents` 降低事件优先级。跳过失效、低分、重复、已注入且未更新的记录；
 6. 最多 3 条，压进 1200 字符；预算不够时跳过当前候选继续找更短的，一条都放不下才回退到截断版；`relativeTime` 打开时非 event 记忆带相对时间（`[fact · 3 天前]`），event 不加（abstract 本身已带日期）；生成一条 `<relevant-memories>` user 消息；
 7. 用 `{ ...decision, messages: [injection, ...decision.messages] }` 返回，保留 `startsRequestSeries`。
 
 追问只在会话、记忆库和命令都相同时复用近期主题词。插件只记录实际注入版本的指纹，默认 15 分钟内不重复注入，内容更新后可以再次出现。类型标签无效或超过 32 个字符时，插件改用 `memory`，给摘要留出空间。
+
+`session/event` 只跟踪本次运行在每个会话最近注入的 128 条消息。收到 `compaction/summary` 和紧随其后的对应替换消息时，按 `shadowedSeqs` 解除被替换版本的去重。不会重读会话、改写历史、清空其他记忆或主动查询。失败的压缩和单纯重放原消息不会触发补发。
 
 自动召回最多等待 1.5 秒。即使子进程未及时退出，插件也会放行当前请求并释放并发名额。概览中的失败次数包含超时，用户取消算作跳过。命中查询可能进入本地内核的访问记录，请勿在查询中粘贴凭据。
 

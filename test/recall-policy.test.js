@@ -8,6 +8,101 @@ const turn = { kind: 'enter', messages: [user('查一下这个插件')], startsR
 const run = (handler, signal, id = 'one') => handler({ agent: { id }, signal }, async () => turn)
 const hit = { name: 'a', score: 5, abstract: '旧版插件', type: 'fact', status: 'active' }
 
+test('rc.1 only searches admitted human messages from this step, not history or other sources', async () => {
+  const queries = []
+  const handler = createRecallHandler(DEFAULTS, { recall: async q => { queries.push(q); return [hit] } })
+  const current = user('当前问题', 'now')
+  const extra = user('另一步的问题', 'extra')
+  const approval = { ...user('审批内容', 'approval'), source: { kind: 'user-approval' } }
+  const checkpoint = { ...user('摘要', 'summary'), source: { kind: 'compact-checkpoint' } }
+  const decision = { ...turn, messages: [extra, checkpoint, current, user('被改写的审批', 'approval')] }
+  const payload = { agent: { session: { id: 'main' } }, turn: 2, step: 4, messages: [approval, current, user('已撤回', 'removed')] }
+  const result = await handler(payload, async () => decision)
+  assert.equal(result.startsRequestSeries, true)
+  assert.deepEqual(result.messages.slice(1), decision.messages)
+  assert.equal(await handler({ ...payload, messages: [] }, async () => decision), decision)
+  assert.deepEqual(queries, ['当前问题'])
+})
+
+test('a positioned step with missing or invalid claims cannot search context supplied by another listener', async () => {
+  const queries = []
+  const handler = createRecallHandler(DEFAULTS, { recall: async q => { queries.push(q); return [] } })
+  for (const messages of [undefined, null, {}]) {
+    const payload = { agent: { session: { id: 'main' } }, turn: 1, step: 1, messages }
+    assert.equal(await handler(payload, async () => turn), turn)
+  }
+  assert.deepEqual(queries, [])
+})
+
+test('a positioned step never reintroduces text removed before admission', async () => {
+  const queries = []
+  const handler = createRecallHandler(DEFAULTS, { recall: async q => { queries.push(q); return [] } })
+  const payload = { agent: { session: { id: 'main' } }, turn: 1, step: 1, messages: [user('查一下这个插件 隐去的文字')] }
+  assert.equal(await handler(payload, async () => turn), turn)
+  assert.deepEqual(queries, ['查一下这个插件'])
+})
+
+test('rc.1 origin distinguishes side and rewind conversations from delegated and legacy children', async () => {
+  for (const [header, skip] of [[{ origin: 'subagent' }, true], [{ parentSession: 'p' }, true],
+    [{ origin: 'side', parentSession: 'p' }, false], [{ origin: 'rewind', parentSession: 'p' }, false],
+    [{ origin: 'side', delegationDepth: 1 }, true]]) {
+    const handler = createRecallHandler(DEFAULTS, { recall: async () => [hit] })
+    const result = await handler({ agent: { session: { header, id: 'child' } } }, async () => turn)
+    assert.equal(result === turn, skip, JSON.stringify(header))
+  }
+  const handler = createRecallHandler({ ...DEFAULTS, skipSubagents: false }, { recall: async () => [hit] })
+  assert.notEqual(await handler({ agent: { session: { header: { origin: 'subagent' } } } }, async () => turn), turn)
+})
+
+test('a committed compaction releases only the exact removed injection, not a newer version or other session', async () => {
+  const session = { id: 'a', get surface() { throw Error('do not scan history') } }
+  const other = { id: 'b' }
+  let hits = [hit], count = 0
+  const handler = createRecallHandler(DEFAULTS, { recall: async () => { count++; return hits } })
+  const ask = async (id, target = session) => {
+    const messages = [user('DSH 记忆', id)]
+    return (await handler({ agent: { session: target }, turn: 1, step: 2, messages }, async () => ({ ...turn, messages }))).messages
+  }
+  const append = (target, seq, data) => handler.onSessionEvent(target, { type: 'user/message', seq, data, surfaceOp: 'append' })
+  const summary = (target, seq, shadowedSeqs) => handler.onSessionEvent(target, {
+    type: 'compaction/summary', seq, data: { shadowedSeqs, compactionId: 'c' },
+  })
+  const replace = (target, seq) => handler.onSessionEvent(target, { type: 'user/message', seq,
+    data: { source: { kind: 'compact-checkpoint', compactionId: 'c' } },
+    surfaceOp: { op: 'replace', startSeq: 8, endSeq: 3 }, sourceEventSeqs: [8, 1, 3, 5] })
+  append(session, 1, (await ask('one'))[0])
+  append(other, 1, (await ask('one', other))[0])
+  hits = [{ ...hit, name: 'b', abstract: '第二条' }]
+  append(session, 3, (await ask('two'))[0])
+  hits = [{ ...hit, name: 'b', abstract: '新版本' }]
+  append(session, 5, (await ask('three'))[0])
+  hits = [hit, ...hits]
+  summary(session, 9, [8, 1, 3, 1]) // duplicate citations must not break a session listener
+  assert.equal((await ask('before-replacement')).length, 1)
+  replace(session, 10)
+  assert.equal(count, 5, 'compaction does not run recall')
+  assert.equal((await ask('one')).length, 1, 'same-message replay is still suppressed')
+  const result = await ask('new')
+  assert.equal(result.length, 2)
+  assert.match(result[0].content[0].text, /旧版插件/)
+  assert.doesNotMatch(result[0].content[0].text, /新版本/)
+  hits = [hit]
+  assert.equal((await ask('new', other)).length, 1)
+})
+
+test('failed or unrelated compactions leave live recall suppression unchanged', async () => {
+  const session = { id: 'same' }
+  const handler = createRecallHandler(DEFAULTS, { recall: async () => [hit] })
+  const ask = id => handler({ agent: { session } }, async () => ({ ...turn, messages: [user('DSH 记忆', id)] }))
+  const first = await ask('one')
+  handler.onSessionEvent(session, { type: 'user/message', seq: 0, data: first.messages[0], surfaceOp: 'append' })
+  handler.onSessionEvent(session, { type: 'compaction/summary', seq: 5, data: { compactionId: 'c', shadowedSeqs: [0] } })
+  handler.onSessionEvent(session, { type: 'compaction/end', seq: 6, data: { compactionId: 'c', error: 'failed' } })
+  handler.onSessionEvent(session, { type: 'user/message', seq: 7, data: { source: { kind: 'compact-checkpoint', compactionId: 'c' } },
+    surfaceOp: { op: 'replace' }, sourceEventSeqs: [0] })
+  assert.equal((await ask('two')).messages.length, 1)
+})
+
 test('only human text enters search; short follow-ups keep one previous question', () => {
   const messages = [user('更早的问题', 'u0'), user('DSH agent-memory', 'u1'),
     { role: 'assistant', content: 'assistant noise' }, { role: 'tool', content: 'private tool output' },
