@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
@@ -595,4 +595,35 @@ test('RPC rejects methods outside the whitelist', async () => {
       assert.equal(JSON.parse(res.state.body).error.code, 'not_found')
     })
   }
+})
+
+test('RPC only accepts canonical local hosts and exact origins', async () => {
+  await withHandler(normalizeSettings(), async handler => {
+    for (const [host, origin, status] of [
+      ['[::1]:9000', 'http://[::1]:9000', 200], ['localhost:80', 'http://localhost', 200],
+      ['localhost:80', 'http://localhost/private', 403], ['127.1', '', 403], ['localhost:', '', 403],
+      ['127.0.0.1:9000', 'http://127.0.0.1:9001', 403], ['localhost@127.0.0.1', '', 403],
+    ]) {
+      const res = fakeResponse()
+      const req = fakeRequest({}, { url: '/agent-memory/rpc/settings-get' })
+      req.headers = { host, origin }
+      await handler(req, res)
+      assert.equal(res.state.status, status, host)
+    }
+  })
+})
+
+test('missing index stays missing; malformed command results only drop their own sections', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'am-missing-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const command = path.join(dir, 'mem')
+  await mkdir(path.join(dir, '.index'))
+  await writeFile(command, `#!/bin/sh\ncase "$1" in\n dream-status) echo '{"status":"idle","last_error":"private"}' ;;\n proposals) echo '{"proposals":{}}' ;;\n *) exit 1 ;;\nesac\n`, { mode: 0o700 })
+  await withHandler(normalizeSettings({ command, store: dir }), async handler => {
+    const { value } = await request(handler, 'health')
+    assert.deepEqual(value.errors.map(e => e.cmd), ['inspect', 'proposals'])
+    assert.equal(value.dream.status, 'idle')
+    assert.doesNotMatch(JSON.stringify(value), /private/)
+    assert.deepEqual(await readdir(path.join(dir, '.index')), [])
+  })
 })

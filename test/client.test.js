@@ -536,6 +536,104 @@ test('dashboard distinguishes missing, idle and historical counts without sugges
   ui.dispose()
 })
 
+test('overview starts with named search, keeps results before workflow and discloses paths on demand', async () => {
+  const queries = []
+  const ui = await panel((method, payload) => {
+    if (method === 'status') return snapshot()
+    assert.equal(method, 'recall')
+    queries.push(payload.query)
+    return { count: 1, ids: ['hit'], text: 'result', elapsedMs: 5 }
+  })
+  const search = pageElements(ui)[0].children[0]
+  assert.equal(search.type, 'search')
+  const heading = elements(search).find(node => node.props.title === '搜索长期记忆')
+  const labels = elements(heading.type(heading.props))
+  const input = () => pageElements(ui).find(node => node.props.type === 'search').props
+  assert.ok(labels.some(n => n.type === 'h3' && n.props.id === input()['aria-labelledby']))
+  assert.ok(labels.some(n => n.props.id === input()['aria-describedby'] && n.children.includes(heading.props.desc)))
+  input().onChange({ target: { value: '  测试  ' } })
+  input().onKeyDown({ key: 'Enter', repeat: true })
+  input().onKeyDown({ key: 'Enter', keyCode: 229 })
+  input().onKeyDown({ key: 'Enter' })
+  await new Promise(setImmediate)
+  assert.deepEqual(queries, ['测试'])
+  const nodes = pageElements(ui)
+  const result = nodes.findIndex(n => n.type === 'pre' && n.children.includes('result'))
+  assert.ok(result > 0 && result < nodes.findIndex(n => n.props.title === '会话整理'))
+  const details = nodes.find(n => n.type === 'details')
+  assert.equal(details.props.open, undefined)
+  assert.equal(details.children[0].type, 'summary')
+  assert.ok(elements(details).some(n => n.children.includes('/store')))
+  ui.dispose()
+})
+
+test('overview discloses the saved model and cannot distill through an unsaved path', async () => {
+  const data = snapshot({ modelModel: 'demo-model', modelBaseUrl: 'https://demo.test' })
+  Object.assign(data.status.model, { source: 'plugin', model: 'demo-model' })
+  const calls = []
+  const ui = await panel(method => { calls.push(method); return data })
+  const desc = () => pageElements(ui).find(n => n.props.title === '会话整理').props.desc
+  assert.match(desc(), /demo-model/)
+  assert.match(desc(), /会话内容/)
+  ui.select('设置')
+  ui.page().props.update({ store: '/different' })
+  ui.select('概览')
+  assert.match(pageText(ui), /路径尚未保存/)
+  assert.equal(pageElements(ui).find(n => n.children[0] === '整理会话').props.disabled, true)
+  await ui.page().props.onDistill()
+  assert.deepEqual(calls, ['status'])
+  ui.dispose()
+})
+
+test('search errors stay with the search, retry distinguishes filtered hits from no match', async () => {
+  let first = true
+  const ui = await panel(method => {
+    if (method === 'status') return snapshot()
+    if (first) { first = false; throw new Error('private') }
+    return { count: 3, ids: [], text: 'hidden', elapsedMs: 5 }
+  })
+  ui.page().props.setRecallQuery('query')
+  await ui.page().props.onTestRecall()
+  assert.match(pageText(ui), /搜索失败/)
+  ui.select('文档')
+  assert.doesNotMatch(JSON.stringify(ui.read()), /搜索失败/)
+  ui.select('概览')
+  await ui.page().props.onTestRecall()
+  assert.match(pageText(ui), /3 条候选.*召回参数/)
+  assert.doesNotMatch(pageText(ui), /搜索失败|没有命中|hidden/)
+  ui.dispose()
+})
+
+test('saving a path marks only its own action busy', async () => {
+  const write = Promise.withResolvers()
+  const ui = await panel(method => method === 'status' ? snapshot() : write.promise)
+  ui.select('设置')
+  ui.page().props.update({ store: '/different' })
+  const saving = ui.page().props.onSave('paths')
+  assert.equal(pageElements(ui).filter(n => n.children[0] === '保存中…').length, 1)
+  write.resolve(snapshot({ store: '/different' }))
+  await saving
+  assert.match(JSON.stringify(ui.read()), /路径已保存/)
+  ui.dispose()
+})
+
+test('task ring uses only completed history and omits incomplete distributions', async () => {
+  const data = snapshot()
+  data.status.jobs = { active: 90, succeeded: 7, failed: 2, cancelled: 1, other: 30 }
+  const ui = await panel(() => data)
+  const ring = () => pageElements(ui).find(n => n.props.className === 'am-track')
+  assert.equal(ring().props['aria-hidden'], true)
+  const segments = elements(ring()).filter(n => n.type === 'circle')
+  assert.ok(segments.every(n => n.props.pathLength === 10))
+  assert.deepEqual(segments.map(n => n.props.strokeDasharray), ['7 3', '2 8', '1 9'])
+  assert.equal(segments[2].props.strokeDashoffset, -9)
+  delete data.status.jobs.failed
+  await ui.poll()
+  assert.equal(ring(), undefined)
+  assert.match(pageText(ui), /失败 —/)
+  ui.dispose()
+})
+
 test('each setting has local, named disclosure with mouse preview, pin and Escape', async () => {
   const ui = await panel(() => snapshot())
   ui.select('召回')

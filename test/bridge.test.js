@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
-import { createModelClient } from '../lib/model-client.js'
+import { createModelClient } from '../test-support/model.js'
 import {
   bridgeFile,
   collectCompletion,
@@ -207,24 +209,17 @@ test('bridge only returns trusted errors and preserves validation errors', async
   assert.equal(invalid.res.status, 400)
 })
 
-function mockHost(t) {
-  const files = new Map()
+async function mockHost(t) {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'memory-bridge-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  t.after(async () => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await fs.rm(dir, { recursive: true, force: true })
+  })
   const routes = new Set()
-  const modes = []
-  t.mock.method(fs, 'mkdir', async () => {})
-  t.mock.method(fs, 'writeFile', async (file, data, options) => {
-    modes.push(options.mode)
-    files.set(file, data)
-  })
-  t.mock.method(fs, 'rename', async (from, to) => {
-    files.set(to, files.get(from))
-    files.delete(from)
-  })
-  t.mock.method(fs, 'readFile', async (file) => {
-    if (!files.has(file)) throw Object.assign(new Error('not found'), { code: 'ENOENT' })
-    return files.get(file)
-  })
-  t.mock.method(fs, 'unlink', async (file) => files.delete(file))
+  assert.ok(bridgeFile().startsWith(dir + path.sep))
   const webServer = {
     getOrigin: () => 'http://127.0.0.1:1234',
     register(route) {
@@ -232,21 +227,21 @@ function mockHost(t) {
       return () => assert.equal(routes.delete(route), true)
     },
   }
-  return { webServer, routes, files, modes }
+  return { webServer, routes }
 }
 
 test('immediate disposal cannot leave stale bridge credentials', async (t) => {
-  const ctx = mockHost(t)
+  const ctx = await mockHost(t)
   const dispose = registerBridge(ctx, fakeRuntime())
   await dispose()
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(ctx.routes.size, 0)
-  assert.equal(ctx.files.size, 0)
+  await assert.rejects(fs.stat(bridgeFile()), { code: 'ENOENT' })
   await dispose()
 })
 
 test('shutdown closes the route immediately but keeps bridge discovery until distill settles', async t => {
-  const ctx = mockHost(t)
+  const ctx = await mockHost(t)
   const runtime = fakeRuntime()
   const stop = registerBridge(ctx, runtime)
   assert.equal(await runtime.ownsBridge(), true)
@@ -254,30 +249,30 @@ test('shutdown closes the route immediately but keeps bridge discovery until dis
   const stopped = stop(drain.promise)
   assert.equal(ctx.routes.size, 0)
   await new Promise(setImmediate)
-  const stillPublished = ctx.files.has(bridgeFile())
+  const stillPublished = (await fs.stat(bridgeFile())).isFile()
   drain.resolve()
   await stopped
   assert.equal(stillPublished, true)
-  assert.equal(ctx.files.size, 0)
+  assert.deepEqual(await fs.readdir(path.dirname(bridgeFile())), [])
 })
 
 test('failed publication removes the temporary token and reports a safe warning', async (t) => {
-  const ctx = mockHost(t)
+  const ctx = await mockHost(t)
   const warnings = []
   ctx.logger = { warn: (message) => warnings.push(message) }
-  fs.rename.mock.mockImplementationOnce(async () => {
-    throw Object.assign(new Error('private text'), { code: 'ENOENT' })
-  })
-  const dispose = registerBridge(ctx, fakeRuntime())
-  await new Promise((resolve) => setImmediate(resolve))
+  await fs.mkdir(bridgeFile(), { recursive: true }) // force rename failure
+  const runtime = fakeRuntime()
+  const dispose = registerBridge(ctx, runtime)
+  assert.equal(await runtime.ownsBridge(), false)
+  assert.deepEqual(await fs.readdir(path.dirname(bridgeFile())), ['bridge.json'])
+  await fs.rmdir(bridgeFile())
   await dispose()
-  assert.equal(ctx.files.size, 0)
   assert.equal(warnings.length, 1)
-  assert.doesNotMatch(warnings[0], /private text/)
+  assert.equal(warnings[0], '[agent-memory] cannot update bridge info')
 })
 
 test('disposing a bridge cancels its calls but preserves a newer bridge token', async (t) => {
-  const ctx = mockHost(t)
+  const ctx = await mockHost(t)
   const runtime = fakeRuntime()
   const started = Promise.withResolvers()
   const pending = Promise.withResolvers()
@@ -286,25 +281,40 @@ test('disposing a bridge cancels its calls but preserves a newer bridge token', 
     return pending.promise
   }
   const dispose = registerBridge(ctx, runtime)
-  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(await runtime.ownsBridge(), true)
   const [route] = ctx.routes
   assert.equal(route.auth, 'anonymous')
-  const info = JSON.parse(ctx.files.get(bridgeFile()))
+  const info = JSON.parse(await fs.readFile(bridgeFile(), 'utf8'))
+  assert.equal((await fs.stat(bridgeFile())).mode & 0o777, 0o600)
+  assert.match(info.token, /^[a-f0-9]{64}$/)
   assert.equal(info.url, 'http://127.0.0.1:1234/agent-memory/v1')
   const { req, res } = exchange(info.token)
   const request = route.handler(req, res)
   const signal = await started.promise
-  const disposeNew = registerBridge(ctx, fakeRuntime())
-  await new Promise((resolve) => setImmediate(resolve))
-  const newer = ctx.files.get(bridgeFile())
+  const next = fakeRuntime()
+  const disposeNew = registerBridge(ctx, next)
+  assert.equal(await next.ownsBridge(), true)
+  assert.equal(await runtime.ownsBridge(), false)
+  const newer = await fs.readFile(bridgeFile(), 'utf8')
   assert.notEqual(JSON.parse(newer).token, info.token)
-  assert.deepEqual(ctx.modes, [0o600, 0o600])
+  assert.equal((await fs.stat(bridgeFile())).mode & 0o777, 0o600)
   await dispose()
   pending.resolve({ text: 'late result' })
   await request
   assert.equal(signal.aborted, true)
   assert.equal(res.status, 503)
-  assert.equal(ctx.files.get(bridgeFile()), newer)
+  assert.equal(await fs.readFile(bridgeFile(), 'utf8'), newer)
   await disposeNew()
-  assert.equal(ctx.files.size, 0)
+  assert.deepEqual(await fs.readdir(path.dirname(bridgeFile())), [])
+})
+
+test('bridge rejects invalid host, method and path before reading input', async () => {
+  for (const status of [403, 405, 404]) {
+    const { req, res } = exchange('test-token', '{')
+    if (status === 403) req.headers.host = 'localhost.attacker.test'
+    if (status === 405) req.method = 'GET'
+    if (status === 404) req.url += '/extra'
+    await createBridgeHandler(fakeRuntime(), 'test-token')(req, res)
+    assert.equal(res.status, status)
+  }
 })

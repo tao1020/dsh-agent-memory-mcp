@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createModelClient, normalizeBaseUrl } from '../lib/model-client.js'
+import { normalizeBaseUrl } from '../lib/model-client.js'
+import { createModelClient } from '../test-support/model.js'
 
 function response(status, body) {
   return {
@@ -17,6 +18,16 @@ function keys(...values) {
 }
 
 const prompt = { messages: [{ role: 'user', content: 'hi' }] }
+
+test('transient statuses, malformed JSON and blank text advance the same retry plan', async () => {
+  const replies = [403, 408, 409, 425, 500].map(status => response(status, 'private'))
+  replies.push(response(200, '{'), response(200, { choices: [{ message: { content: ' ' } }] }),
+    response(200, { choices: [{ message: { content: [{ type: 'text', text: ' done ' }] } }] }))
+  const client = createModelClient({ keys: keys(...replies.map((_, i) => `dummy-${i}`)), fetchImpl: async () => replies.shift() })
+  const result = await client.complete(prompt)
+  assert.equal(result.attempts, 8)
+  assert.equal(result.text, 'done')
+})
 
 test('successful completions cannot echo active or other configured keys', async () => {
   for (const field of ['content', 'model', 'finish_reason']) {

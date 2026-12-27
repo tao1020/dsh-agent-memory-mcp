@@ -1,12 +1,38 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildQuery, createRecallHandler, DEFAULTS, formatHits, normalizeConfig } from '../lib/recall.js'
-import { composeQuery } from '../lib/query.js'
+import { cleanQuery, composeQuery } from '../lib/query.js'
 
 const user = (content, id = 'new') => ({ id, source: { kind: 'user' }, role: 'user', content })
 const turn = { kind: 'enter', messages: [user('查一下这个插件')], startsRequestSeries: true }
 const run = (handler, signal, id = 'one') => handler({ agent: { id }, signal }, async () => turn)
 const hit = { name: 'a', score: 5, abstract: '旧版插件', type: 'fact', status: 'active' }
+
+test('redaction handles BOM separators and multi-byte indentation before exposing queries', () => {
+  for (const input of ['\u3000password: |\n  DEMO_VALUE', 'password\uFEFF= DEMO_VALUE', 'Bearer\uFEFFDEMO_VALUE',
+    'token: |\n\uFEFFDEMO_VALUE', 'password:\uFEFF\n  DEMO_VALUE', '--token\uFEFFDEMO_VALUE']) {
+    assert.equal(cleanQuery(`${input}\n下一条问题`), '下一条问题')
+  }
+})
+
+test('pre-step keeps opaque host objects local and never reads unclaimed text, tool output or images', async () => {
+  const forbidden = () => { throw Error('opaque host data') }
+  const session = { id: 's', toJSON: forbidden }
+  const current = user([{ type: 'image', get data() { return forbidden() }, toJSON: forbidden }, { type: 'text', text: 'Redis 状态' }])
+  const hidden = { ...user('', 'hidden'), get content() { return forbidden() } }
+  const tool = { role: 'tool', get content() { return forbidden() } }
+  const decision = { ...turn, messages: [current, hidden, tool], toJSON: forbidden }
+  decision.extra = decision
+  const payload = { turn: 1, step: 1, agent: { session }, messages: [{ ...user(''), get content() { return forbidden() } }], toJSON: forbidden }
+  const queries = []
+  const handler = createRecallHandler(DEFAULTS, { recall: async q => { queries.push(q); return [hit] } })
+  const result = await handler(payload, async () => decision)
+  assert.deepEqual(queries, ['Redis 状态'])
+  assert.equal(result.extra, decision)
+  assert.equal(result.messages[1], current)
+  assert.equal(result.messages[2], hidden)
+  assert.equal(result.messages[3], tool)
+})
 
 test('rc.1 only searches admitted human messages from this step, not history or other sources', async () => {
   const queries = []

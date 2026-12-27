@@ -7,9 +7,17 @@ import { Readable } from 'node:stream'
 import { apply } from '../index.js'
 import { loadSettings, saveSettings } from '../lib/settings.js'
 import { bridgeFile, collectCompletion } from '../lib/bridge.js'
-import { createDshClient, modelCatalog, requireModel } from '../lib/dsh-model.js'
+import { createDshClient, modelCatalog, requireModel, sessionOnly, validRoute } from '../lib/dsh-model.js'
 
 const route = { provider: 'openai-codex', model: 'same/id' }
+
+test('route IDs enforce UTF-16 limits and the exact Loop provider pattern', () => {
+  assert.equal(validRoute({ ...route, model: '🎈'.repeat(256) }), true)
+  assert.equal(validRoute({ ...route, model: '🎈'.repeat(257) }), false)
+  assert.equal(validRoute({ ...route, model: 'a\0b' }), false)
+  assert.equal(sessionOnly(`loop-${'a'.repeat(24)}`), true)
+  assert.equal(sessionOnly(`loop-${'a'.repeat(25)}`), false)
+})
 const prompt = { messages: [{ role: 'user', content: 'hello' }] }
 const groups = ['deepseek', route.provider].map(id => ({ id, name: id, models: [{ id: route.model, name: 'Same', private: 'hidden' }] }))
 
