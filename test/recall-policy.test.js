@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildQuery, createRecallHandler, DEFAULTS, formatHits, normalizeConfig } from '../lib/recall.js'
+import { composeQuery } from '../lib/query.js'
 
 const user = (content, id = 'new') => ({ id, source: { kind: 'user' }, role: 'user', content })
 const turn = { kind: 'enter', messages: [user('查一下这个插件')], startsRequestSeries: true }
@@ -128,7 +129,7 @@ test('bound concurrent lookups; never retain text in runtime statistics', async 
   release()
   await Promise.all(results)
   assert.equal(calls, 4)
-  assert.deepEqual({ ...handler.stats, lastMs: 0 }, { requests: 4, injected: 4, items: 4, empty: 0, skipped: 8, failed: 0, lastMs: 0 })
+  assert.deepEqual({ ...handler.stats, lastMs: 0 }, { requests: 4, injected: 4, items: 4, empty: 0, skipped: 8, failed: 0, timedOut: 0, lastMs: 0 })
 })
 
 test('a matching long preview leaves room for a short result without splitting emoji', () => {
@@ -196,4 +197,102 @@ test('the first follow-up cannot change its own replay fingerprint', async () =>
   for (let i = 0; i < 2; i++) await handler({ agent }, async () => ({ ...turn, messages: [user('继续排查 Redis')] }))
   assert.equal(handler.stats.requests, 1)
   assert.equal(handler.stats.skipped, 1)
+})
+
+test('a malformed type cannot consume the abstract budget or displace a useful hit', () => {
+  const result = formatHits([{ ...hit, type: 'x'.repeat(400), abstract: '保留摘要' },
+    { ...hit, name: 'b', abstract: '另一条' }], { ...DEFAULTS, maxChars: 200 })
+  assert.deepEqual(result.ids, ['a', 'b'])
+  assert.match(result.text, /\[memory\] 保留摘要/)
+  assert.ok(result.text.length <= 200)
+})
+
+test('dedupe tracks the rendered version, not the first same-name row', async () => {
+  let rows = [{ ...hit, status: 'archived' }, { ...hit, abstract: '当前版本' }]
+  const handler = createRecallHandler(DEFAULTS, { recall: async () => rows })
+  assert.notEqual(await run(handler), turn)
+  rows = rows.slice(1)
+  assert.equal(await run(handler), turn)
+  rows = [hit]
+  assert.notEqual(await run(handler), turn)
+})
+
+test('a different command has independent topic and hit history even with the same store', async () => {
+  const options = { ...DEFAULTS }
+  const agent = { session: { id: 's' } }
+  const queries = []
+  const handler = createRecallHandler(options, { recall: async q => { queries.push(q); return [hit] } })
+  await handler({ agent }, async () => ({ ...turn, messages: [user('Redis 维护')] }))
+  options.command = '/other/mem'
+  assert.notEqual(await handler({ agent }, async () => turn), turn)
+  assert.equal(queries[1], '查一下这个插件')
+})
+
+function curlFixture(secret, attached = false) {
+  const option = attached ? '-u' : '-u '
+  return `curl ${option}example:${secret}`
+}
+
+test('signed links, basic auth, CLI credentials and indented private fields never enter a query', () => {
+  assert.equal(buildQuery({}, { messages: [user('basic settings for Redis')] }), 'basic settings for Redis')
+  for (const text of ['https://example.test/x?X-Amz-Signature=private', 'Basic cHJpdmF0ZQ==',
+    curlFixture('private'), 'accessToken: private', 'client-secret: private', 'password:\n  private',
+    'https://private@example.test/repo', 'https://test/x?sig=private', `${curlFixture('private')} --silent`,
+    'token:\nprivate', 'Basic cHJpdmF0ZQ==,', 'Authorization: Basic cHJpdmF0ZQ==', 'password: https://private@example.test/repo',
+    'password: ```\nprivate\n```', '--password=private', '{"password":"private"}']) {
+    const query = buildQuery({}, { messages: [user('DSH\n' + text + '\n排查')] })
+    assert.doesNotMatch(query, /private|cHJpdmF0ZQ/)
+    assert.match(query, /DSH.*排查/)
+  }
+})
+
+test('folded assignments, attached curl users and YAML blocks keep the following normal line', () => {
+  const query = text => buildQuery({}, { messages: [user(`Redis\n${text}\n查看状态`)] })
+  for (const text of ['password\n: dummyvalue', 'password\u202f: dummyvalue', curlFixture('dummyvalue', true),
+    'password: |\n  dummyvalue\n  nextvalue', 'token: >-\r\n\r\n  dummyvalue\r\n\r\n  nextvalue',
+    '  password: |2- # not for logs\n    dummyvalue\n    nextvalue', 'password:\n\n  dummyvalue']) {
+    assert.doesNotMatch(query(text), /dummyvalue|nextvalue/)
+    assert.match(query(text), /Redis.*查看状态/)
+  }
+  assert.match(query('basic settings and curl -update'), /basic settings and curl -update/)
+})
+
+test('topic hints never equal a complete query, even for short project identifiers', () => {
+  for (const text of ['ProjectX Roadmap', 'redis-cache-prod', '配置检查', '配置 检查']) {
+    const topics = new WeakMap()
+    const session = {}
+    const ask = content => composeQuery({ agent: { session } }, { messages: [user(content)] }, DEFAULTS, topics, 1)
+    assert.equal(ask(text), text)
+    assert.notEqual(topics.get(session)?.text?.replaceAll(' ', ''), text.replaceAll(' ', ''))
+    if (text.startsWith('ProjectX')) assert.match(ask('继续'), /ProjectX.*继续/)
+  }
+})
+
+test('a stuck lookup is aborted at the automatic cap and releases its slot for retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const started = Promise.withResolvers()
+  const late = Promise.withResolvers()
+  let calls = 0
+  const handler = createRecallHandler({ ...DEFAULTS, timeoutMs: 10000 }, { recall: async (_, options, signal) => {
+    if (++calls > 1) return [hit]
+    started.resolve(signal)
+    return late.promise
+  } })
+  const pending = run(handler)
+  const signal = await started.promise
+  t.mock.timers.tick(1500)
+  assert.equal(signal?.aborted, true)
+  assert.equal(await pending, turn)
+  late.resolve([hit])
+  assert.notEqual(await run(handler), turn)
+  assert.equal(handler.stats.failed, 1)
+  assert.equal(handler.stats.timedOut, 1)
+})
+
+test('repeating a batch of conflicting same-name hits never alternates versions', async () => {
+  const rows = [hit, { ...hit, abstract: '备选版本' }]
+  const handler = createRecallHandler(DEFAULTS, { recall: async () => rows })
+  assert.notEqual(await run(handler), turn)
+  assert.equal(await run(handler), turn)
+  assert.equal(await run(handler), turn)
 })

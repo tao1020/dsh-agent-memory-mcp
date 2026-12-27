@@ -290,6 +290,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'am-legend' },
           h('span', null, `无结果 ${number('empty')}`),
           h('span', null, `失败 ${number('failed')}`),
+          Number.isFinite(stats.timedOut) ? h('span', null, `其中超时 ${stats.timedOut}`) : null,
           h('span', null, `跳过 ${number('skipped')}`)))
     }
 
@@ -471,7 +472,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'am-note' }, `已保存 ${keys.length} 个 Key`)))
     }
 
-    function SettingsTab({ form, update, onSave, busy }) {
+    function SettingsTab({ form, update, onSave, busy, discardPaths }) {
       return h('div', null,
         h('div', { className: 'am-card' },
           h(Section, { title: '后端路径', desc: '换机器或换 venv 时改这里；保存后下一次召回立即使用新值。' }),
@@ -480,7 +481,8 @@ window.__ModuleLoader__.load({
           h(Field, { label: '记忆库目录', hint: '包含 MEMORY.md、.index/index.db、.state 的目录' },
             h('input', { className: 'am-input', value: form.store, onChange: (e) => update({ store: e.target.value }) })),
           h('div', { className: 'am-actions' },
-            h('button', { className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave('paths') }, busy.write === 'settings-set' ? '保存中…' : '保存路径'))),
+            h('button', { type: 'button', className: 'am-btn primary', disabled: !!busy.write, onClick: () => onSave('paths') }, busy.write === 'settings-set' ? '保存中…' : '保存路径'),
+            h('button', { type: 'button', className: 'am-btn', disabled: !!busy.write || !form.pathBase, onClick: discardPaths }, '撤销路径修改'))),
         h('div', { className: 'am-card am-section' },
           h(Section, { title: '文档与高级参数', desc: '文档地址会显示在“文档”页；高级参数一般不用改。' }),
           h(Field, { label: '文档地址' },
@@ -571,10 +573,10 @@ window.__ModuleLoader__.load({
         h('div', { className: 'am-card' },
           h(Section, {
             title: '记忆体检',
-            desc: '只读 SQLite 索引汇总。提案（proposals）按需计算，快速体检只额外读取 dream-status。',
+            desc: '点击“计算提案”查看只读 SQLite 索引汇总和提案（proposals）。快速体检只读取 dream-status。',
             right: h('div', { className: 'am-actions' },
-              h('button', { className: 'am-btn', disabled: loading, onClick: onReload }, '快速体检'),
-              h('button', { className: 'am-btn primary', disabled: loading, onClick: onProposals }, '计算提案')),
+              h('button', { type: 'button', className: 'am-btn', disabled: loading, onClick: onReload }, '快速体检'),
+              h('button', { type: 'button', className: 'am-btn primary', disabled: loading, onClick: onProposals }, '计算提案')),
           }),
           loading ? h('div', { role: 'status' }, '正在体检，计算提案可能需要几十秒。', h('progress', { 'aria-label': '记忆体检' })) : null,
           errors.length > 0
@@ -582,7 +584,7 @@ window.__ModuleLoader__.load({
               '读取失败：', errors.map(({ cmd }) => ['proposals', 'dream-status'].includes(cmd) ? cmd : '索引汇总').join('、'),
               '。请检查路径和命令版本后重新体检。')
             : null,
-          !health && !loading ? h('div', { className: 'am-empty' }, '点击“快速体检”查看索引和任务状态。') : null,
+          !health && !loading ? h('div', { className: 'am-empty' }, '点击“快速体检”查看 Dream 任务状态。') : null,
           health && Number.isFinite(health.elapsedMs)
             ? h('div', { className: 'am-note' }, `耗时 ${health.elapsedMs} ms`)
             : null),
@@ -595,7 +597,7 @@ window.__ModuleLoader__.load({
           h(Stat, {
             label: '失效记忆',
             value: inspect?.invalid ?? '—',
-            note: Number.isFinite(inspect?.total) ? `索引 ${inspect.total} 条 · 同名额外文件 ${inspect.duplicates ?? 0} 份` : '索引不可读',
+            note: health.quick ? '点击“计算提案”查看索引' : Number.isFinite(inspect?.total) ? `索引 ${inspect.total} 条 · 同名额外文件 ${inspect.duplicates ?? 0} 份` : '索引不可读',
           }),
           h(Stat, {
             label: 'Dream 状态',
@@ -701,6 +703,10 @@ window.__ModuleLoader__.load({
           const detail = controller.signal.aborted ? '请求超时。' : Number.isInteger(error?.status) && error.status >= 400 ? `HTTP ${error.status}。` : ''
           const help = method === 'distill' && error?.status === 412
             ? '本机模型桥未就绪或已被其他实例接管，未开始整理。请检查 DSH 实例后重试。'
+            : method === 'recall' && error?.status === 409
+            ? '检索目标已变更，请刷新页面并核对路径后重新输入。'
+            : ['settings-set', 'key-add', 'key-remove'].includes(method) && error?.status === 409
+            ? '设置冲突，请刷新并核对路径、模型和密钥。其他实例改过配置时，请重启当前实例。'
             : ['distill', 'test-model'].includes(method) && error?.status === 409
             ? '整理目标或模型已变更，或已有任务在运行。请刷新并重新确认。'
             : ['distill', 'test-model', 'settings-set'].includes(method) && error?.status === 503
@@ -731,6 +737,7 @@ window.__ModuleLoader__.load({
         if (target.current && !sameTarget(target.current, { command, store })) {
           cancelRead('health')
           cancelRead('recall')
+          setQuery('')
           setHealth(null)
           setRecallResult(null)
           setDistillResult('')
@@ -773,8 +780,19 @@ window.__ModuleLoader__.load({
       }, [load])
 
       const update = useCallback((patch) => {
-        setDraft((current) => ({ ...current, ...patch }))
-      }, [])
+        const pathEdit = saveFields.paths.some(key => Object.hasOwn(patch, key))
+        setDraft((current) => {
+          const next = { ...current, ...patch }
+          if (pathEdit && !current.pathBase) {
+            next.pathBase = { expectedStore: data.settings.store, expectedCommand: data.settings.command }
+          }
+          return next
+        })
+      }, [data])
+
+      function discardPaths() {
+        setDraft(({ command, store, pathBase, ...remaining }) => remaining)
+      }
 
       function updateModel(patch) {
         setReuse('')
@@ -808,7 +826,8 @@ window.__ModuleLoader__.load({
           ? Object.fromEntries(saveFields[section].filter((key) => Object.hasOwn(draft, key)).map((key) => [key, draft[key]]))
           : section
         if (!Object.keys(next).length) return flash('此处没有待保存的更改')
-        const guard = section === 'model' ? { expectedRoute: expectedRoute(data.settings), confirmKeyReuse: reuse } : {}
+        const guard = section === 'model' ? { expectedRoute: expectedRoute(data.settings), confirmKeyReuse: reuse }
+          : section === 'paths' ? draft.pathBase : {}
         return request('write', 'settings-set', { settings: next, ...guard }, (value) => {
           syncTarget(value.settings)
           syncModel(value.settings)
@@ -816,6 +835,11 @@ window.__ModuleLoader__.load({
             const remaining = { ...current }
             for (const key of Object.keys(next)) {
               if (current[key] === next[key]) delete remaining[key]
+            }
+            if (section === 'paths') {
+              if (saveFields.paths.some(key => Object.hasOwn(remaining, key))) {
+                remaining.pathBase = { expectedStore: value.settings.store, expectedCommand: value.settings.command }
+              } else delete remaining.pathBase
             }
             return remaining
           })
@@ -848,7 +872,8 @@ window.__ModuleLoader__.load({
       function testRecall() {
         if (!query.trim() || requests.current.recall) return
         setRecallResult(null)
-        return request('recall', 'recall', { query: query.trim() }, ({ count, ids, elapsedMs, text }) => {
+        const { store, command } = data.settings
+        return request('recall', 'recall', { query: query.trim(), expectedStore: store, expectedCommand: command }, ({ count, ids, elapsedMs, text }) => {
           const hint = ids.length ? '' : count ? '。没有可注入的记忆，请检查筛选条件和字符预算。' : '。没有命中，请换个关键词或检查索引。'
           setRecallResult({
             summary: `${count} 条候选，${ids.length} 条可注入 · ${elapsedMs} ms${hint}`,
@@ -959,7 +984,7 @@ window.__ModuleLoader__.load({
           keyValue, setKeyValue, keyLabel, setKeyLabel, busy, testResult, reuse, setReuse,
         }) : null,
         active === 'settings' ? h(SettingsTab, {
-          form, update, onSave: save, busy,
+          form, update, onSave: save, busy, discardPaths,
         }) : null,
         active === 'docs' ? h(DocsTab, { form, update, onSave: save, onOpenDocs: openDocs, busy }) : null)
     }
