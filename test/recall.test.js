@@ -152,6 +152,25 @@ test('createRecallHandler suppresses a memory already injected for the same agen
   assert.equal(calls, 2)
 })
 
+test('fiber unload cancels in-flight recall without cancelling the user turn', async () => {
+  const fiber = new AbortController()
+  const turn = new AbortController()
+  const decision = { kind: 'enter', messages: [userMessage('hello')], startsRequestSeries: true }
+  let lookupSignal
+  const handler = createRecallHandler(options, {
+    lifecycle: fiber.signal,
+    async recall(query, snapshot, signal) {
+      lookupSignal = signal
+      fiber.abort()
+      return [hit('late', 'stale memory')]
+    },
+  })
+  const payload = { agent: { id: 'agent-1' }, signal: turn.signal }
+  assert.equal(await handler(payload, async () => decision), decision)
+  assert.equal(lookupSignal.aborted, true)
+  assert.equal(turn.signal.aborted, false)
+})
+
 test('createRecallHandler fails open on recall errors', async () => {
   const handler = createRecallHandler(options, {
     recall: async () => { throw new Error('index unavailable') },
@@ -207,6 +226,17 @@ async function isolatedHost(t) {
   }
   return { ctx, listeners, store: home }
 }
+
+test('unload during settings read skips late listener and endpoint registration', async t => {
+  const { ctx, listeners, store } = await isolatedHost(t)
+  const fiber = new AbortController()
+  ctx.fiber = { signal: fiber.signal }
+  ctx.effect = () => assert.fail('unexpected endpoint registration')
+  const pending = apply(ctx, { store })
+  fiber.abort()
+  await pending
+  assert.equal(listeners.size, 0)
+})
 
 test('apply registers exactly one pre-step listener', async t => {
   const { ctx, listeners, store } = await isolatedHost(t)

@@ -28,10 +28,12 @@ function registerEndpoints(ctx, runtime) {
  * Nothing here reads DSH provider credentials.
  */
 export async function apply(ctx, config = {}) {
+  const lifecycle = ctx.fiber?.signal
   let loaded
   try {
     loaded = await loadSettings(config)
   } catch {
+    if (lifecycle?.aborted) return
     // Never guess a different store or overwrite a damaged configuration.
     ctx.logger?.warn?.('[agent-memory] 无法读取配置；请检查 settings.json 和 secrets.json 后重启 DSH。')
     // A missing bridge tells the external reasoner to try a different service.
@@ -39,6 +41,8 @@ export async function apply(ctx, config = {}) {
     registerEndpoints(ctx, { configError: true, settings: {} })
     return
   }
+  // Settings I/O can outlive this activation. Never register on a stale fiber.
+  if (lifecycle?.aborted) return
   const { settings } = loaded
   const getLlm = () => ctx.get?.('llm')
   const runtime = { ...loaded, modelClient: null, getLlm, catalog: () => modelCatalog(ctx) }
@@ -57,7 +61,7 @@ export async function apply(ctx, config = {}) {
 
   // Always register the listener; `enabled` is checked per step so the UI can
   // turn recall off without requiring a host restart.
-  const recall = createRecallHandler(settings)
+  const recall = createRecallHandler(settings, { lifecycle })
   runtime.recallStats = recall.stats
   ctx.on('agent/pre-step', recall)
   ctx.on('session/event', recall.onSessionEvent)
