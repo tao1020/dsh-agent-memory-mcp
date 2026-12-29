@@ -1,6 +1,6 @@
 {
   "name": "@local/agent-memory-mcp",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "description": "DSH memory bundle: Rust-powered recall, model bridge and a searchable local memory dashboard.",
   "type": "module",
